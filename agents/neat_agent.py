@@ -20,8 +20,15 @@ def _call_preprocess(adapter: GameAdapter, obs: Any, env: gym.Env) -> list[float
         return adapter.preprocess_obs_for_neat(obs)
 
 
+def _neat_env_kwargs(cfg: GameConfig) -> dict[str, Any]:
+    kw = dict(cfg.env_kwargs)
+    if cfg.name == "doom":
+        kw.setdefault("enable_semantic", True)
+    return kw
+
+
 def _infer_io_sizes(cfg: GameConfig, adapter: GameAdapter) -> tuple[int, int]:
-    env = adapter.make_env(cfg.env_kwargs, render_mode=None)
+    env = adapter.make_env(_neat_env_kwargs(cfg), render_mode=None)
     obs, _ = env.reset()
     num_inputs = len(_call_preprocess(adapter, obs, env))
     if isinstance(env.action_space, gym.spaces.Discrete):
@@ -260,7 +267,7 @@ def train_neat(
     )
 
     shared_env = adapter.make_env(
-        cfg.env_kwargs, render_mode="rgb_array" if watch else None
+        _neat_env_kwargs(cfg), render_mode="rgb_array" if watch else None
     )
     visualizer = None
     if watch:

@@ -46,6 +46,7 @@ class DoomMissionEnv(gym.Env):
         episode_timeout: int = 126000,
         stall_steps: int = 150,
         cell_size: float = 64.0,
+        enable_semantic: bool = False,
         render_mode: str | None = None,
     ) -> None:
         super().__init__()
@@ -59,6 +60,7 @@ class DoomMissionEnv(gym.Env):
         self.obs_h, self.obs_w = obs_size
         self.stall_steps = int(stall_steps)
         self.cell_size = float(cell_size)
+        self.enable_semantic = bool(enable_semantic)
         self.render_mode = render_mode
         self.action_labels = [lbl for _, lbl in DEFAULT_CONTROLS]
 
@@ -69,8 +71,9 @@ class DoomMissionEnv(gym.Env):
         game.set_doom_skill(self.skill)
         game.set_screen_resolution(vzd.ScreenResolution.RES_320X240)
         game.set_screen_format(vzd.ScreenFormat.RGB24)
-        game.set_depth_buffer_enabled(True)
-        game.set_labels_buffer_enabled(True)
+        if self.enable_semantic:
+            game.set_depth_buffer_enabled(True)
+            game.set_labels_buffer_enabled(True)
         game.set_render_hud(True)
         game.set_render_crosshair(True)
         game.set_render_weapon(True)
@@ -179,7 +182,8 @@ class DoomMissionEnv(gym.Env):
             return np.zeros((1, self.obs_h, self.obs_w), dtype=np.uint8)
         rgb = state.screen_buffer  # (H, W, 3) with RGB24
         self._last_rgb = rgb
-        self._last_semantic_grid = self._build_semantic_grid(state, cols=12, rows=9)
+        if self.enable_semantic:
+            self._last_semantic_grid = self._build_semantic_grid(state, cols=12, rows=9)
         gray = Image.fromarray(rgb, mode="RGB").convert("L").resize(
             (self.obs_w, self.obs_h), resample=Image.BILINEAR
         )
