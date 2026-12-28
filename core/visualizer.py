@@ -359,21 +359,18 @@ class NeatLiveVisualizer:
 
 
 class AgentStreamViewer:
-    """Sleek live gameplay + CNN vision + action probability viewer for PPO/DQN."""
+    """Authentic MarI/O-style fullscreen gameplay with neural overlay on top."""
 
-    BG = NeatLiveVisualizer.BG
-    PANEL = NeatLiveVisualizer.PANEL
-    BORDER = NeatLiveVisualizer.BORDER
-    TEXT = NeatLiveVisualizer.TEXT
-    MUTED = NeatLiveVisualizer.MUTED
-    ACCENT = NeatLiveVisualizer.ACCENT
-    POS = NeatLiveVisualizer.POS
-    NEG = NeatLiveVisualizer.NEG
-    WARN = NeatLiveVisualizer.WARN
+    BG = (10, 10, 14)
+    TEXT = (245, 248, 255)
+    MUTED = (165, 175, 195)
+    POS = (60, 255, 110)
+    NEG = (255, 65, 65)
+    WARN = (255, 225, 80)
 
     def __init__(
         self,
-        title: str = "can-it-beat-doom — Live Agent",
+        title: str = "DOOM/IO — Live Neural Overlay",
         width: int = 1280,
         height: int = 720,
         action_labels: list[str] | None = None,
@@ -387,128 +384,124 @@ class AgentStreamViewer:
         self.height = height
         self.screen = pygame.display.set_mode((width, height))
         self.clock = pygame.time.Clock()
-        self.font_lg = pygame.font.SysFont("consolas", 21, bold=True)
-        self.font_md = pygame.font.SysFont("consolas", 14, bold=True)
-        self.font_sm = pygame.font.SysFont("consolas", 12)
+        self.font_hud = pygame.font.SysFont("consolas", 20, bold=True)
+        self.font_btn = pygame.font.SysFont("consolas", 16, bold=True)
+        self.font_sm = pygame.font.SysFont("consolas", 13)
         self.action_labels = action_labels or []
         self.closed = False
-        self.reward_history: list[float] = []
+        self.max_reward = float("-inf")
 
-    def _draw_panel(self, rect: Any, title: str) -> None:
-        pygame = self.pygame
-        pygame.draw.rect(self.screen, self.PANEL, rect, border_radius=8)
-        pygame.draw.rect(self.screen, self.BORDER, rect, width=1, border_radius=8)
-        self.screen.blit(self.font_md.render(title, True, self.ACCENT), (rect.x + 12, rect.y + 8))
-
-    def _draw_feature_grid(
+    def _draw_mario_overlay(
         self,
-        rect: Any,
         cnn_obs: np.ndarray | None,
         feat_maps: np.ndarray | None,
-    ) -> None:
-        pygame = self.pygame
-        self._draw_panel(rect, "CNN VISION & FEATURE MAPS")
-
-        # 84x84 grayscale input (left side of panel)
-        if cnn_obs is not None:
-            arr = np.asarray(cnn_obs, dtype=np.uint8)
-            if arr.ndim == 3:
-                arr = arr[0]
-            rgb = np.stack([arr] * 3, axis=-1)
-            surf = pygame.surfarray.make_surface(np.transpose(rgb, (1, 0, 2)))
-            size = 132
-            self.screen.blit(pygame.transform.scale(surf, (size, size)), (rect.x + 12, rect.y + 34))
-            lbl = self.font_sm.render("84x84 INPUT", True, self.MUTED)
-            self.screen.blit(lbl, (rect.x + 12, rect.y + 170))
-
-        # Top-12 live CNN activation maps (4x3 grid on right side)
-        if feat_maps is not None and feat_maps.ndim == 3:
-            n_maps = min(12, feat_maps.shape[0])
-            gx0 = rect.x + 158
-            gy0 = rect.y + 34
-            tile = 40
-            gap = 6
-            for i in range(n_maps):
-                r, c = divmod(i, 4)
-                fm = feat_maps[i].astype(np.float32)
-                lo, hi = float(fm.min()), float(fm.max())
-                norm = (fm - lo) / max(1e-5, hi - lo)
-                # Cool cyan-to-white activation tint
-                rgb_fm = np.stack(
-                    [
-                        np.clip(norm * 140, 0, 255),
-                        np.clip(norm * 235, 0, 255),
-                        np.clip(40 + norm * 215, 0, 255),
-                    ],
-                    axis=-1,
-                ).astype(np.uint8)
-                s = pygame.surfarray.make_surface(np.transpose(rgb_fm, (1, 0, 2)))
-                tx = gx0 + c * (tile + gap)
-                ty = gy0 + r * (tile + gap)
-                self.screen.blit(pygame.transform.scale(s, (tile, tile)), (tx, ty))
-            lbl2 = self.font_sm.render("CONV LAYER ACTIVATIONS (TOP 12)", True, self.MUTED)
-            self.screen.blit(lbl2, (gx0, gy0 + 3 * (tile + gap) + 2))
-
-    def _draw_action_probs(
-        self,
-        rect: Any,
         action_probs: list[float] | None,
         active_set: set[int],
     ) -> None:
+        """Draw classic MarI/O overlay directly on top of the game frame:
+        input vision grid (top-left) -> weighted connections -> buttons (top-right).
+        """
         pygame = self.pygame
-        self._draw_panel(rect, "POLICY OUTPUT PROBABILITIES")
-        labels = self.action_labels
-        n = len(action_probs) if action_probs else len(labels)
-        if n == 0:
-            return
-        row_h = max(18, (rect.h - 42) // n)
-        bar_x = rect.x + 70
-        bar_w = rect.w - 134
-        for i in range(n):
-            name = labels[i] if i < len(labels) else f"A{i}"
-            p = float(action_probs[i]) if (action_probs and i < len(action_probs)) else (1.0 if i in active_set else 0.0)
-            p = float(np.clip(p, 0.0, 1.0))
-            on = i in active_set
-            y = rect.y + 34 + i * row_h
-            self.screen.blit(
-                self.font_sm.render(name, True, self.POS if on else self.MUTED),
-                (rect.x + 12, y + 2),
-            )
-            bg_rect = pygame.Rect(bar_x, y + 3, bar_w, max(10, row_h - 8))
-            pygame.draw.rect(self.screen, (14, 17, 24), bg_rect, border_radius=3)
-            fill_w = int(bar_w * p)
-            if fill_w > 0:
-                pygame.draw.rect(
-                    self.screen,
-                    self.POS if on else self.ACCENT,
-                    pygame.Rect(bar_x, y + 3, fill_w, max(10, row_h - 8)),
-                    border_radius=3,
-                )
-            pygame.draw.rect(self.screen, self.BORDER, bg_rect, width=1, border_radius=3)
-            self.screen.blit(
-                self.font_sm.render(f"{p * 100:4.0f}%", True, self.TEXT if on else self.MUTED),
-                (bar_x + bar_w + 8, y + 2),
+        ov_h = 225
+        overlay = pygame.Surface((self.width, ov_h), pygame.SRCALPHA)
+        overlay.fill((0, 0, 0, 105))
+        self.screen.blit(overlay, (0, 38))
+
+        # 1. Input grid box (classic MarI/O mini-map of what the net sees)
+        grid_cols, grid_rows = 12, 9
+        cell = 16
+        gx0, gy0 = 28, 60
+        in_pts: list[tuple[int, int]] = []
+        in_vals: list[float] = []
+
+        if cnn_obs is not None:
+            arr = np.asarray(cnn_obs, dtype=np.uint8)
+            if arr.ndim == 3:
+                arr = arr[-1]
+            # Fast block-average downsample to 12x9
+            h, w = arr.shape[:2]
+            for r in range(grid_rows):
+                y1, y2 = int(r * h / grid_rows), max(int((r + 1) * h / grid_rows), int(r * h / grid_rows) + 1)
+                for c in range(grid_cols):
+                    x1, x2 = int(c * w / grid_cols), max(int((c + 1) * w / grid_cols), int(c * w / grid_cols) + 1)
+                    v = float(arr[y1:y2, x1:x2].mean()) / 255.0
+                    in_vals.append(v)
+                    px, py = gx0 + c * cell, gy0 + r * cell
+                    shade = int(20 + v * 230)
+                    pygame.draw.rect(self.screen, (shade, shade, shade), (px, py, cell - 1, cell - 1))
+                    in_pts.append((px + cell // 2, py + cell // 2))
+            pygame.draw.rect(
+                self.screen, (220, 225, 235), (gx0 - 2, gy0 - 2, grid_cols * cell + 3, grid_rows * cell + 3), 2
             )
 
-    def _draw_reward_curve(self, rect: Any) -> None:
-        pygame = self.pygame
-        self._draw_panel(rect, "LIVE REWARD TRACE")
-        if len(self.reward_history) < 2:
-            return
-        vals = self.reward_history[-160:]
-        lo, hi = min(vals), max(vals)
-        span = max(1e-3, hi - lo)
-        pad_x, pad_top, pad_bot = 12, 34, 12
-        cw = rect.w - pad_x * 2
-        ch = rect.h - pad_top - pad_bot
-        pts = [
-            (
-                int(rect.x + pad_x + (i / max(1, len(vals) - 1)) * cw),
-                int(rect.y + pad_top + (1.0 - (v - lo) / span) * ch),
+        # 2. Hidden activation nodes (middle column derived from live CNN conv maps)
+        hid_pts: list[tuple[int, int]] = []
+        hid_vals: list[float] = []
+        n_hid = 12
+        hx = 460
+        if feat_maps is not None and feat_maps.ndim == 3:
+            n_hid = min(12, feat_maps.shape[0])
+            for i in range(n_hid):
+                fm = feat_maps[i]
+                hv = float(np.clip(fm.mean() / max(1e-4, float(fm.max())), 0.0, 1.0))
+                hy = 62 + int(i * (150 / max(1, n_hid - 1)))
+                hid_pts.append((hx, hy))
+                hid_vals.append(hv)
+
+        # 3. Output buttons stacked on the right (exact MarI/O style)
+        labels = self.action_labels
+        n_out = len(action_probs) if action_probs else len(labels)
+        ox = self.width - 170
+        out_pts: list[tuple[int, int]] = []
+        for i in range(n_out):
+            oy = 56 + int(i * (170 / max(1, n_out - 1)))
+            out_pts.append((ox, oy))
+
+        # Draw crisp green/red neural lines: input -> hidden -> output
+        if in_pts and hid_pts:
+            # Sparse representative connections from brightest/strongest grid cells
+            top_in = sorted(range(len(in_vals)), key=lambda i: abs(in_vals[i] - 0.5), reverse=True)[:28]
+            for hi_i, (hpx, hpy) in enumerate(hid_pts):
+                hv = hid_vals[hi_i]
+                if hv < 0.08:
+                    continue
+                for k in range(3):
+                    ii = top_in[(hi_i * 3 + k) % len(top_in)]
+                    ipx, ipy = in_pts[ii]
+                    col = self.POS if (in_vals[ii] >= 0.45) else self.NEG
+                    pygame.draw.line(self.screen, col, (ipx, ipy), (hpx, hpy), 1)
+
+        if hid_pts and out_pts:
+            for oi, (opx, opy) in enumerate(out_pts):
+                on = oi in active_set
+                p = float(action_probs[oi]) if (action_probs and oi < len(action_probs)) else (1.0 if on else 0.0)
+                if p < 0.15 and not on:
+                    continue
+                col = self.POS if on else self.NEG
+                w = 2 if on else 1
+                for hi_i, (hpx, hpy) in enumerate(hid_pts):
+                    if (hi_i + oi) % 2 == 0 and hid_vals[hi_i] > 0.12:
+                        pygame.draw.line(self.screen, col, (hpx, hpy), (opx - 10, opy), w)
+
+        # Draw hidden nodes
+        for (hpx, hpy), hv in zip(hid_pts, hid_vals):
+            shade = int(60 + hv * 195)
+            pygame.draw.rect(self.screen, (shade, shade, 40 if hv > 0.4 else shade), (hpx - 6, hpy - 6, 12, 12))
+            pygame.draw.rect(self.screen, (0, 0, 0), (hpx - 6, hpy - 6, 12, 12), 1)
+
+        # Draw output nodes + labels (MarI/O style)
+        for i, (opx, opy) in enumerate(out_pts):
+            on = i in active_set
+            name = labels[i] if i < len(labels) else f"A{i}"
+            p = float(action_probs[i]) if (action_probs and i < len(action_probs)) else (1.0 if on else 0.0)
+            pygame.draw.rect(
+                self.screen,
+                self.POS if on else (40, 44, 54),
+                (opx - 8, opy - 8, 16, 16),
             )
-            for i, v in enumerate(vals)
-        ]
-        pygame.draw.lines(self.screen, self.POS, False, pts, 2)
+            pygame.draw.rect(self.screen, (255, 255, 255) if on else (120, 128, 145), (opx - 8, opy - 8, 16, 16), 1)
+            txt = self.font_btn.render(f"{name:<5} {int(p * 100):3d}%", True, self.POS if on else self.MUTED)
+            self.screen.blit(txt, (opx + 16, opy - 9))
 
     def render_frame(
         self,
@@ -528,64 +521,39 @@ class AgentStreamViewer:
                 self.closed = True
                 return False
 
-        self.reward_history.append(float(stats.get("ep_reward", 0.0)))
-        if len(self.reward_history) > 400:
-            self.reward_history = self.reward_history[-400:]
+        rew = float(stats.get("ep_reward", 0.0))
+        if rew > self.max_reward:
+            self.max_reward = rew
 
         self.screen.fill(self.BG)
-        header = self.font_lg.render(
-            f"{stats.get('title', 'PPO AGENT')}  —  EP {stats.get('ep', 1)}/{stats.get('episodes', 1)}  "
-            f"STEP {stats.get('step', 0)}   (1.0x @ {target_fps} FPS)",
-            True,
-            self.TEXT,
-        )
-        self.screen.blit(header, (16, 12))
-        hint = self.font_sm.render("ESC to close", True, self.MUTED)
-        self.screen.blit(hint, (self.width - hint.get_width() - 16, 18))
 
-        # Left gameplay panel
-        game_rect = pygame.Rect(16, 46, 720, 562)
-        self._draw_panel(game_rect, "LIVE GAME STREAM")
+        # Fullscreen Doom gameplay (true MarI/O framing!)
         if frame_rgb is not None and frame_rgb.ndim == 3:
             surf = pygame.surfarray.make_surface(np.transpose(frame_rgb, (1, 0, 2)))
-            inner = pygame.Rect(game_rect.x + 10, game_rect.y + 34, game_rect.w - 20, game_rect.h - 44)
-            self.screen.blit(pygame.transform.smoothscale(surf, (inner.w, inner.h)), inner.topleft)
+            self.screen.blit(pygame.transform.smoothscale(surf, (self.width, self.height)), (0, 0))
 
-        # Action strip under gameplay
-        labels = self.action_labels
         active_set = (
             set(active_action)
             if isinstance(active_action, (list, tuple, set))
             else ({active_action} if active_action is not None else set())
         )
-        if labels:
-            strip_y = 622
-            gap = 6
-            btn_w = max(44, (720 - gap * (len(labels) - 1)) // len(labels))
-            for i, name in enumerate(labels):
-                bx = 16 + i * (btn_w + gap)
-                brect = pygame.Rect(bx, strip_y, btn_w, 38)
-                on = i in active_set
-                pygame.draw.rect(self.screen, (28, 72, 48) if on else (24, 28, 38), brect, border_radius=5)
-                pygame.draw.rect(self.screen, self.POS if on else self.BORDER, brect, width=2 if on else 1, border_radius=5)
-                lbl = self.font_sm.render(name, True, self.POS if on else self.MUTED)
-                self.screen.blit(lbl, (brect.centerx - lbl.get_width() // 2, brect.centery - lbl.get_height() // 2))
 
-        status = (
-            f"REWARD: {stats.get('ep_reward', 0.0):+6.2f}   "
-            f"KILLS: {int(stats.get('kills', 0))}   "
-            f"HP: {int(stats.get('hp', 100))}   "
-            f"CELLS: {int(stats.get('cells', 0))}   "
-            f"FPS: {self.clock.get_fps():4.1f}"
+        # MarI/O translucent neural network overlay on top of gameplay
+        self._draw_mario_overlay(cnn_obs, feat_maps, action_probs, active_set)
+
+        # Top slim retro HUD bar
+        bar = pygame.Surface((self.width, 38), pygame.SRCALPHA)
+        bar.fill((0, 0, 0, 190))
+        self.screen.blit(bar, (0, 0))
+        hud = (
+            f"EP {stats.get('ep', 1)}/{stats.get('episodes', 1)}   "
+            f"Fitness: {rew:6.1f}   Max Fitness: {self.max_reward:6.1f}   "
+            f"Kills: {int(stats.get('kills', 0))}   HP: {int(stats.get('hp', 100))}   "
+            f"Cells: {int(stats.get('cells', 0))}"
         )
-        self.screen.blit(self.font_md.render(status, True, self.WARN), (16, 678))
-
-        # Right-hand live neural dashboard
-        rx = 752
-        rw = self.width - rx - 16
-        self._draw_feature_grid(pygame.Rect(rx, 46, rw, 200), cnn_obs, feat_maps)
-        self._draw_action_probs(pygame.Rect(rx, 260, rw, 252), action_probs, active_set)
-        self._draw_reward_curve(pygame.Rect(rx, 526, rw, 176))
+        self.screen.blit(self.font_hud.render(hud, True, self.TEXT), (18, 8))
+        hint = self.font_sm.render("ESC quit", True, self.MUTED)
+        self.screen.blit(hint, (self.width - hint.get_width() - 16, 12))
 
         pygame.display.flip()
         if target_fps > 0:
