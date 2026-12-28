@@ -121,11 +121,14 @@ def _rollout_genome(
     max_steps: int,
     episodes: int = 1,
     render: bool = False,
+    env: gym.Env | None = None,
 ) -> float:
     import time
 
     net = neat.nn.FeedForwardNetwork.create(genome, neat_config)
-    env = adapter.make_env(cfg.env_kwargs, render_mode="human" if render else None)
+    owns_env = env is None
+    if env is None:
+        env = adapter.make_env(cfg.env_kwargs, render_mode="human" if render else None)
     # Match human playback pace when rendering (ViZDoom runs at 35 tics/sec).
     frame_skip = int(cfg.env_kwargs.get("frame_skip", 1))
     step_delay = (frame_skip / 35.0) if render else 0.0
@@ -144,7 +147,8 @@ def _rollout_genome(
             if terminated or truncated:
                 break
         total += ep_reward
-    env.close()
+    if owns_env:
+        env.close()
     return total / episodes
 
 
@@ -189,13 +193,24 @@ def train_neat(
         )
     )
 
+    shared_env = adapter.make_env(cfg.env_kwargs, render_mode=None)
+
     def eval_genomes(genomes, config):
         for _, genome in genomes:
             genome.fitness = _rollout_genome(
-                genome, config, cfg, adapter, max_steps=max_steps, episodes=eval_episodes
+                genome,
+                config,
+                cfg,
+                adapter,
+                max_steps=max_steps,
+                episodes=eval_episodes,
+                env=shared_env,
             )
 
-    winner = pop.run(eval_genomes, n_gen)
+    try:
+        winner = pop.run(eval_genomes, n_gen)
+    finally:
+        shared_env.close()
     winner_path = run_dir / "best_genome.pkl"
     with winner_path.open("wb") as f:
         pickle.dump(winner, f)
