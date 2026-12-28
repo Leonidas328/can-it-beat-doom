@@ -233,11 +233,34 @@ def train_sb3_forever(
             getattr(cfg, algo)["learning_rate"] = cur_lr
             resume = latest_path.is_file()
             _log(f"--- Chunk {chunk_idx} start (steps+={chunk_steps}, lr={cur_lr:.2e}, resume={resume}) ---")
+            # Run each chunk in a fresh Python subprocess so every chunk gets a clean
+            # CUDA context and releases all GPU/RAM cleanly (prevents poisoned-context retry loops).
+            import subprocess
+            import sys
+
+            cmd = [
+                sys.executable,
+                "-u",
+                str(Path(__file__).resolve().parent.parent / "cli.py"),
+                "train",
+                "--game",
+                cfg.name,
+                "--backend",
+                algo,
+                "--timesteps",
+                str(chunk_steps),
+            ]
+            if resume:
+                cmd.append("--resume")
             try:
-                train_sb3(cfg, adapter, total_timesteps=chunk_steps, resume=resume)
+                proc = subprocess.run(cmd, check=False)
+                if proc.returncode != 0:
+                    _log(f"ERROR during chunk {chunk_idx}: subprocess exited with code {proc.returncode}. Retrying in 15s...")
+                    time.sleep(15)
+                    continue
             except Exception as exc:
-                _log(f"ERROR during chunk {chunk_idx}: {exc}. Retrying in 10s...")
-                time.sleep(10)
+                _log(f"ERROR during chunk {chunk_idx}: {exc}. Retrying in 15s...")
+                time.sleep(15)
                 continue
 
             # Evaluate latest checkpoint honestly (stochastic matches live MultiBinary play)
