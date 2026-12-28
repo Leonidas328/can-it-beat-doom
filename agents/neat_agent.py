@@ -37,6 +37,9 @@ def _write_neat_config(
     fitness_threshold = float(neat_cfg.get("fitness_threshold", 500.0))
     activation = str(neat_cfg.get("activation", "tanh"))
     num_hidden = int(neat_cfg.get("num_hidden", 0))
+    weight_init_stdev = float(neat_cfg.get("weight_init_stdev", 0.25))
+    bias_init_stdev = float(neat_cfg.get("bias_init_stdev", 0.5))
+    initial_connection = str(neat_cfg.get("initial_connection", "partial_direct 0.35"))
 
     content = f"""[NEAT]
 fitness_criterion     = max
@@ -55,7 +58,7 @@ aggregation_mutate_rate = 0.0
 aggregation_options     = sum
 
 bias_init_mean          = 0.0
-bias_init_stdev         = 1.0
+bias_init_stdev         = {bias_init_stdev}
 bias_max_value          = 30.0
 bias_min_value          = -30.0
 bias_mutate_power       = 0.5
@@ -72,7 +75,7 @@ enabled_default         = True
 enabled_mutate_rate     = 0.01
 
 feed_forward            = True
-initial_connection      = full_direct
+initial_connection      = {initial_connection}
 
 node_add_prob           = 0.2
 node_delete_prob        = 0.2
@@ -90,7 +93,7 @@ response_mutate_rate    = 0.0
 response_replace_rate   = 0.0
 
 weight_init_mean        = 0.0
-weight_init_stdev       = 1.0
+weight_init_stdev       = {weight_init_stdev}
 weight_max_value        = 30
 weight_min_value        = -30
 weight_mutate_power     = 0.5
@@ -288,6 +291,12 @@ def train_neat(
     class _EarlyStop(Exception):
         pass
 
+    progress_log = run_dir / "progress.log"
+    progress_log.write_text(
+        f"started scenario={state['scenario']} pop={state['pop_size']} gens={n_gen} watch={watch}\n",
+        encoding="utf-8",
+    )
+
     def eval_genomes(genomes, config):
         nonlocal best_genome_seen
         fits: list[float] = []
@@ -311,11 +320,21 @@ def train_neat(
             if fitness > state["best_ever"]:
                 state["best_ever"] = fitness
                 best_genome_seen = genome
+            with progress_log.open("a", encoding="utf-8") as lf:
+                lf.write(
+                    f"gen={state['gen']} genome={idx}/{state['pop_size']} "
+                    f"fit={fitness:+.2f} best={state['best_ever']:+.2f} retries={state['retries']}\n"
+                )
             if visualizer is not None and visualizer.closed:
                 raise _EarlyStop()
         if fits:
             state["gen_best"] = max(fits)
             state["gen_avg"] = sum(fits) / len(fits)
+            with progress_log.open("a", encoding="utf-8") as lf:
+                lf.write(
+                    f"--- GEN {state['gen']} DONE: best={state['gen_best']:+.2f} "
+                    f"avg={state['gen_avg']:+.2f} species={state['species']} ---\n"
+                )
             if visualizer is not None:
                 visualizer.record_generation(state["gen_best"], state["gen_avg"])
         state["gen"] += 1

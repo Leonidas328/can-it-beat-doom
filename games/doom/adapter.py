@@ -242,5 +242,22 @@ class DoomAdapter(GameAdapter):
         )
         return (np.asarray(img, dtype=np.float32) / 255.0).ravel().tolist()
 
+    def action_from_neat(self, outputs: list[float], action_space: gym.Space) -> Any:
+        """Convert NEAT outputs to MultiBinary(9) with opposing-axis mutual exclusion.
+
+        Prevents genomes from freezing in place by holding FWD+BACK, STR_L+STR_R,
+        or TRN_L+TRN_R simultaneously (the stronger output wins each pair).
+        """
+        out = [float(v) for v in outputs]
+        btn = [1 if v > 0.0 else 0 for v in out]
+        # Opposing pairs: (FWD=0, BACK=1), (STR_L=2, STR_R=3), (TRN_L=4, TRN_R=5)
+        for a, b in ((0, 1), (2, 3), (4, 5)):
+            if btn[a] and btn[b]:
+                if out[a] >= out[b]:
+                    btn[b] = 0
+                else:
+                    btn[a] = 0
+        return np.asarray(btn, dtype=np.int8)
+
 
 ADAPTER = DoomAdapter()

@@ -12,7 +12,7 @@ env_kwargs:
   obs_size: [84, 84]
   episode_timeout: 126000
   # MarI/O-style retry timer: reset if agent makes no new progress for N steps
-  stall_steps: 120
+  stall_steps: 60
   cell_size: 64.0
 
 training:
@@ -35,7 +35,7 @@ dqn:
   buffer_size: 20000
 
 neat:
-  pop_size: 40
+  pop_size: 25
   generations: 50
   max_steps: 4500
   eval_episodes: 1
@@ -43,4 +43,7 @@ neat:
   checkpoint_interval: 5
   activation: tanh
   num_hidden: 6
+  weight_init_stdev: 0.25
+  bias_init_stdev: 0.5
+  initial_connection: "partial_direct 0.35"
   action_labels: [FWD, BACK, STR_L, STR_R, TRN_L, TRN_R, FIRE, USE, RUN]
