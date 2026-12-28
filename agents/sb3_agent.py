@@ -14,20 +14,8 @@ from stable_baselines3.common.monitor import Monitor
 from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv
 
 from core.adapter import GameAdapter
-from core.config import GameConfig, load_adapter, load_game_config
-
-
-class _GameEnvFactory:
-    """Picklable factory required for SubprocVecEnv on Windows (spawn)."""
-
-    def __init__(self, game_name: str, env_kwargs: dict[str, Any]) -> None:
-        self.game_name = game_name
-        self.env_kwargs = env_kwargs
-
-    def __call__(self) -> Any:
-        cfg = load_game_config(self.game_name)
-        adapter = load_adapter(cfg)
-        return adapter.make_env(self.env_kwargs, render_mode=None)
+from core.config import GameConfig
+from core.env_factory import GameEnvFactory
 
 ALGORITHMS = {
     "ppo": PPO,
@@ -68,11 +56,10 @@ def train_sb3(
     use_subproc = bool(cfg.training.get("subproc", n_envs > 1))
     vec_cls = SubprocVecEnv if (use_subproc and n_envs > 1) else DummyVecEnv
     vec_env = make_vec_env(
-        _GameEnvFactory(cfg.name, dict(cfg.env_kwargs)),
+        GameEnvFactory(cfg.name, dict(cfg.env_kwargs)),
         n_envs=n_envs,
         vec_env_cls=vec_cls,
     )
-    eval_env = Monitor(adapter.make_env(cfg.env_kwargs, render_mode=None))
 
     latest_path = _model_path(run_dir, algo)
     if resume and latest_path.is_file():
@@ -88,13 +75,17 @@ def train_sb3(
             **algo_cfg,
         )
 
-    callbacks = CallbackList(
-        [
-            CheckpointCallback(
-                save_freq=max(save_freq // n_envs, 1),
-                save_path=str(ckpt_dir),
-                name_prefix=algo,
-            ),
+    cb_list: list[Any] = [
+        CheckpointCallback(
+            save_freq=max(save_freq // n_envs, 1),
+            save_path=str(ckpt_dir),
+            name_prefix=algo,
+        )
+    ]
+    eval_env = None
+    if eval_freq > 0:
+        eval_env = Monitor(adapter.make_env(cfg.env_kwargs, render_mode=None))
+        cb_list.append(
             EvalCallback(
                 eval_env,
                 best_model_save_path=str(best_dir),
@@ -102,14 +93,15 @@ def train_sb3(
                 eval_freq=max(eval_freq // n_envs, 1),
                 deterministic=True,
                 render=False,
-            ),
-        ]
-    )
+            )
+        )
+    callbacks = CallbackList(cb_list)
 
     model.learn(total_timesteps=steps, callback=callbacks, reset_num_timesteps=not resume)
     model.save(str(latest_path))
     vec_env.close()
-    eval_env.close()
+    if eval_env is not None:
+        eval_env.close()
     print(f"[sb3:{algo}] Saved model to {latest_path}")
     return latest_path
 

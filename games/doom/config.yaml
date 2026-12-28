@@ -17,17 +17,17 @@ env_kwargs:
 
 training:
   total_timesteps: 200000
-  n_envs: 8
+  n_envs: 12
   subproc: true
-  save_freq: 20000
-  eval_freq: 20000
+  save_freq: 25000
+  eval_freq: 0 # 0 = skip blocking eval during training (eval manually after)
   device: auto
 
 ppo:
   policy: CnnPolicy
   learning_rate: 0.00025
   n_steps: 512
-  batch_size: 64
+  batch_size: 256
   gamma: 0.99
 
 dqn:

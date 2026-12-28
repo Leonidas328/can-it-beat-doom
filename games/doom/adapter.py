@@ -69,15 +69,16 @@ class DoomMissionEnv(gym.Env):
         game.set_doom_game_path(wad_path)
         game.set_doom_map(map_name)
         game.set_doom_skill(self.skill)
-        # Use fast 160x120 software rendering when training headless (still downsampled to 84x84).
-        # Keep crisp 320x240 when rendering/watching live.
-        res = (
+        is_render = render_mode in ("human", "rgb_array")
+        self._is_gray = not is_render and not self.enable_semantic
+        game.set_screen_resolution(
             vzd.ScreenResolution.RES_320X240
-            if render_mode in ("human", "rgb_array")
+            if is_render
             else vzd.ScreenResolution.RES_160X120
         )
-        game.set_screen_resolution(res)
-        game.set_screen_format(vzd.ScreenFormat.RGB24)
+        game.set_screen_format(
+            vzd.ScreenFormat.GRAY8 if self._is_gray else vzd.ScreenFormat.RGB24
+        )
         if self.enable_semantic:
             game.set_depth_buffer_enabled(True)
             game.set_labels_buffer_enabled(True)
@@ -187,7 +188,15 @@ class DoomMissionEnv(gym.Env):
             if self._last_semantic_grid is None:
                 self._last_semantic_grid = np.zeros((9, 12), dtype=np.float32)
             return np.zeros((1, self.obs_h, self.obs_w), dtype=np.uint8)
-        rgb = state.screen_buffer  # (H, W, 3) with RGB24
+        buf = state.screen_buffer
+        if self._is_gray or buf.ndim == 2:
+            gray_arr = buf if buf.ndim == 2 else buf[:, :, 0]
+            self._last_rgb = None
+            gray = Image.fromarray(gray_arr, mode="L").resize(
+                (self.obs_w, self.obs_h), resample=Image.BILINEAR
+            )
+            return np.asarray(gray, dtype=np.uint8)[np.newaxis, :, :]
+        rgb = buf  # (H, W, 3) with RGB24
         self._last_rgb = rgb
         if self.enable_semantic:
             self._last_semantic_grid = self._build_semantic_grid(state, cols=12, rows=9)
