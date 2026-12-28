@@ -424,6 +424,16 @@ def eval_sb3(
                         if tic_idx % train_skip == 0:
                             action, _ = model.predict(obs, deterministic=False)
                             feat_maps, action_probs = _inspect_ppo_step(model, obs)
+                            # Resolve opposing axes using stronger policy probability
+                            if np.asarray(action).ndim >= 1 and action_probs and len(action_probs) >= 6:
+                                act_list = [int(v) for v in np.asarray(action).ravel()]
+                                for a_i, b_i in ((0, 1), (2, 3), (4, 5)):
+                                    if act_list[a_i] and act_list[b_i]:
+                                        if action_probs[a_i] >= action_probs[b_i]:
+                                            act_list[b_i] = 0
+                                        else:
+                                            act_list[a_i] = 0
+                                action = np.asarray(act_list, dtype=np.int8)
                             step_idx += 1
                         next_obs, r, terminated, truncated, info = env.step(action)
                         ep_rew += float(r)

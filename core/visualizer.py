@@ -465,14 +465,14 @@ class AgentStreamViewer:
 
         # Sparse, razor-sharp MarI/O connections (strongest signals only -> zero spaghetti)
         if in_pts and hid_pts:
-            top_in = sorted(range(len(in_vals)), key=lambda i: abs(in_vals[i] - 0.5), reverse=True)[:14]
+            top_in = sorted(range(len(in_vals)), key=lambda i: abs(in_vals[i] - 0.5), reverse=True)[:16]
             for hi_i, (hpx, hpy) in enumerate(hid_pts):
-                if hid_vals[hi_i] < 0.14:
+                if hid_vals[hi_i] < 0.04:
                     continue
                 for k in range(2):
                     ii = top_in[(hi_i * 2 + k) % len(top_in)]
                     ipx, ipy = in_pts[ii]
-                    col = (52, 235, 118) if in_vals[ii] >= 0.48 else (238, 68, 76)
+                    col = (52, 235, 118) if in_vals[ii] >= 0.45 else (238, 68, 76)
                     pygame.draw.line(self.screen, col, (ipx, ipy), (hpx, hpy), 1)
 
         if hid_pts and out_pts:
@@ -481,7 +481,7 @@ class AgentStreamViewer:
                 if not on:
                     continue
                 for hi_i, (hpx, hpy) in enumerate(hid_pts):
-                    if hid_vals[hi_i] > 0.25 and (hi_i + oi) % 2 == 0:
+                    if hid_vals[hi_i] >= 0.04 and (hi_i + oi) % 2 == 0:
                         pygame.draw.line(self.screen, (60, 255, 128), (hpx, hpy), (opx - 7, opy), 2)
 
         # Crisp hidden squares

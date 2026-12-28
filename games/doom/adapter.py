@@ -258,6 +258,12 @@ class DoomMissionEnv(gym.Env):
         btn_vec = [int(bool(v)) for v in np.asarray(action).ravel()[: len(DEFAULT_CONTROLS)]]
         if len(btn_vec) < len(DEFAULT_CONTROLS):
             btn_vec.extend([0] * (len(DEFAULT_CONTROLS) - len(btn_vec)))
+        # Opposing-axis mutual exclusion: holding both opposite keys cancels movement.
+        # Pairs: (FWD=0, BACK=1), (STR_L=2, STR_R=3), (TRN_L=4, TRN_R=5)
+        for a, b in ((0, 1), (2, 3), (4, 5)):
+            if btn_vec[a] and btn_vec[b]:
+                btn_vec[a] = 0
+                btn_vec[b] = 0
 
         engine_reward = float(self.game.make_action(btn_vec, self.frame_skip))
         finished = self.game.is_episode_finished()
