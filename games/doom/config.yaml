@@ -20,15 +20,19 @@ training:
   total_timesteps: 500000
   n_envs: 12
   subproc: true
-  save_freq: 25000
+  save_freq: 50000
   eval_freq: 0 # 0 = skip blocking eval during training (eval manually after)
   device: auto
 
 ppo:
   policy: CnnPolicy
-  learning_rate: 0.00025
+  learning_rate: 0.0001
   n_steps: 512
   batch_size: 256
+  n_epochs: 4
+  target_kl: 0.03
+  ent_coef: 0.01
+  clip_range: 0.2
   gamma: 0.99
 
 dqn:

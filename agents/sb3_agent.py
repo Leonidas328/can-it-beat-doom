@@ -63,8 +63,16 @@ def train_sb3(
 
     latest_path = _model_path(run_dir, algo)
     if resume and latest_path.is_file():
-        print(f"[sb3:{algo}] Resuming from {latest_path}")
+        print(f"[sb3:{algo}] Resuming from {latest_path} with tuned hyperparams: {algo_cfg}")
         model = algo_cls.load(latest_path, env=vec_env, device=device)
+        # Apply updated PPO/DQN hyperparams cleanly when resuming.
+        for key in ("n_epochs", "target_kl", "ent_coef", "clip_range", "gamma"):
+            if key in algo_cfg and hasattr(model, key):
+                setattr(model, key, algo_cfg[key])
+        if "learning_rate" in algo_cfg:
+            lr = float(algo_cfg["learning_rate"])
+            model.learning_rate = lr
+            model.lr_schedule = lambda _: lr
     else:
         model = algo_cls(
             policy,
@@ -192,7 +200,7 @@ def eval_sb3(
                 step_idx = 0
                 done = False
                 while not done:
-                    action, _ = model.predict(obs, deterministic=True)
+                    action, _ = model.predict(obs, deterministic=False)
                     feat_maps, action_probs = _inspect_ppo_step(model, obs)
                     next_obs, r, terminated, truncated, info = env.step(action)
                     ep_rew += float(r)
