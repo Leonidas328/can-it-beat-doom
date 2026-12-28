@@ -1,0 +1,110 @@
+"""CLI entry point for game-ai-lab.
+
+Examples:
+    python cli.py list
+    python cli.py new-game my_game
+    python cli.py train --game cartpole --backend ppo --timesteps 25000
+    python cli.py train --game cartpole --backend neat --generations 15
+    python cli.py eval  --game cartpole --backend ppo --episodes 5
+"""
+
+from __future__ import annotations
+
+import argparse
+import shutil
+
+from core.config import GAMES_DIR, list_games
+from core.runner import run_eval, run_train
+
+
+def cmd_list(_: argparse.Namespace) -> None:
+    games = list_games()
+    if not games:
+        print("No games found.")
+        return
+    print("Registered games:")
+    for g in games:
+        print(f"  - {g}")
+
+
+def cmd_new_game(args: argparse.Namespace) -> None:
+    src = GAMES_DIR / "_template"
+    dst = GAMES_DIR / args.name
+    if dst.exists():
+        raise SystemExit(f"Game '{args.name}' already exists at {dst}")
+    shutil.copytree(src, dst)
+    cfg_file = dst / "config.yaml"
+    cfg_file.write_text(
+        cfg_file.read_text(encoding="utf-8").replace("__GAME_NAME__", args.name),
+        encoding="utf-8",
+    )
+    adapter_file = dst / "adapter.py"
+    adapter_file.write_text(
+        adapter_file.read_text(encoding="utf-8").replace("__GAME_NAME__", args.name),
+        encoding="utf-8",
+    )
+    print(f"Created new game plugin at {dst}")
+    print(f"Next: edit {adapter_file} and {cfg_file}, then run:")
+    print(f"  python cli.py train --game {args.name}")
+
+
+def cmd_train(args: argparse.Namespace) -> None:
+    run_train(
+        game=args.game,
+        backend_override=args.backend,
+        timesteps=args.timesteps,
+        generations=args.generations,
+        resume=args.resume,
+        resume_checkpoint=args.resume_checkpoint,
+    )
+
+
+def cmd_eval(args: argparse.Namespace) -> None:
+    run_eval(
+        game=args.game,
+        backend_override=args.backend,
+        model_path=args.model,
+        episodes=args.episodes,
+        render=args.render,
+    )
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="Generic Game-AI Lab (PPO / DQN / NEAT)")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_list = sub.add_parser("list", help="List registered game adapters")
+    p_list.set_defaults(func=cmd_list)
+
+    p_new = sub.add_parser("new-game", help="Scaffold a new game adapter from _template")
+    p_new.add_argument("name", help="Folder name under games/")
+    p_new.set_defaults(func=cmd_new_game)
+
+    p_train = sub.add_parser("train", help="Train an agent for a game")
+    p_train.add_argument("--game", required=True, help="Game name under games/")
+    p_train.add_argument("--backend", choices=["ppo", "dqn", "neat"], help="Override config backend")
+    p_train.add_argument("--timesteps", type=int, help="Total timesteps (PPO/DQN)")
+    p_train.add_argument("--generations", type=int, help="Number of generations (NEAT)")
+    p_train.add_argument("--resume", action="store_true", help="Resume latest SB3 checkpoint")
+    p_train.add_argument("--resume-checkpoint", help="Path to NEAT checkpoint file")
+    p_train.set_defaults(func=cmd_train)
+
+    p_eval = sub.add_parser("eval", help="Evaluate a trained agent")
+    p_eval.add_argument("--game", required=True, help="Game name under games/")
+    p_eval.add_argument("--backend", choices=["ppo", "dqn", "neat"], help="Override config backend")
+    p_eval.add_argument("--model", help="Explicit model/genome path")
+    p_eval.add_argument("--episodes", type=int, default=5)
+    p_eval.add_argument("--render", action="store_true")
+    p_eval.set_defaults(func=cmd_eval)
+
+    return parser
+
+
+def main() -> None:
+    parser = build_parser()
+    args = parser.parse_args()
+    args.func(args)
+
+
+if __name__ == "__main__":
+    main()

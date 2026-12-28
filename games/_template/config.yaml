@@ -1,0 +1,32 @@
+name: __GAME_NAME__
+backend: ppo # ppo | dqn | neat
+
+env_kwargs: {}
+
+training:
+  total_timesteps: 100000
+  n_envs: 4
+  save_freq: 25000
+  eval_freq: 25000
+  device: auto
+
+ppo:
+  policy: MlpPolicy # Use CnnPolicy for image observations
+  learning_rate: 0.0003
+  n_steps: 2048
+  batch_size: 64
+
+dqn:
+  policy: MlpPolicy # Use CnnPolicy for image observations
+  learning_rate: 0.0001
+  buffer_size: 50000
+
+neat:
+  pop_size: 50
+  generations: 50
+  max_steps: 1000
+  eval_episodes: 2
+  fitness_threshold: 500.0
+  checkpoint_interval: 5
+  activation: tanh
+  num_hidden: 0

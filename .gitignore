@@ -1,0 +1,24 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+
+# Training artifacts / checkpoints / logs
+runs/
+*.zip
+*.pkl
+*.pt
+*.pth
+*.onnx
+tensorboard/
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.log
