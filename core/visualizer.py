@@ -398,110 +398,119 @@ class AgentStreamViewer:
         action_probs: list[float] | None,
         active_set: set[int],
     ) -> None:
-        """Draw classic MarI/O overlay directly on top of the game frame:
-        input vision grid (top-left) -> weighted connections -> buttons (top-right).
+        """Crisp, uncluttered MarI/O overlay pinned strictly to top-left/top-right
+        so the Doom crosshair and combat center remain 100% unobstructed.
         """
         pygame = self.pygame
-        ov_h = 225
-        overlay = pygame.Surface((self.width, ov_h), pygame.SRCALPHA)
-        overlay.fill((0, 0, 0, 105))
-        self.screen.blit(overlay, (0, 38))
 
-        # 1. Input grid box (classic MarI/O mini-map of what the net sees)
+        # 1. Clean semi-transparent backing ONLY behind the top-left sensor + net
+        card = pygame.Surface((468, 178), pygame.SRCALPHA)
+        card.fill((8, 10, 14, 155))
+        self.screen.blit(card, (16, 48))
+        pygame.draw.rect(self.screen, (70, 80, 98), (16, 48, 468, 178), 1)
+
+        # Input vision grid (12x9, high-contrast retro sensor squares)
         grid_cols, grid_rows = 12, 9
-        cell = 16
+        cell = 15
         gx0, gy0 = 28, 60
         in_pts: list[tuple[int, int]] = []
         in_vals: list[float] = []
 
         if cnn_obs is not None:
-            arr = np.asarray(cnn_obs, dtype=np.uint8)
+            arr = np.asarray(cnn_obs, dtype=np.float32)
             if arr.ndim == 3:
                 arr = arr[-1]
-            # Fast block-average downsample to 12x9
+            # Auto-contrast stretch so walls, corridors, and silhouettes pop cleanly
+            lo, hi = float(arr.min()), float(arr.max())
+            if hi - lo > 1.0:
+                arr = (arr - lo) / (hi - lo)
+            else:
+                arr = arr / 255.0
             h, w = arr.shape[:2]
             for r in range(grid_rows):
                 y1, y2 = int(r * h / grid_rows), max(int((r + 1) * h / grid_rows), int(r * h / grid_rows) + 1)
                 for c in range(grid_cols):
                     x1, x2 = int(c * w / grid_cols), max(int((c + 1) * w / grid_cols), int(c * w / grid_cols) + 1)
-                    v = float(arr[y1:y2, x1:x2].mean()) / 255.0
+                    v = float(np.clip(arr[y1:y2, x1:x2].mean(), 0.0, 1.0))
                     in_vals.append(v)
                     px, py = gx0 + c * cell, gy0 + r * cell
-                    shade = int(20 + v * 230)
-                    pygame.draw.rect(self.screen, (shade, shade, shade), (px, py, cell - 1, cell - 1))
+                    shade = int(18 + v * 232)
+                    pygame.draw.rect(self.screen, (shade, shade, min(255, shade + 10)), (px, py, cell - 1, cell - 1))
                     in_pts.append((px + cell // 2, py + cell // 2))
             pygame.draw.rect(
-                self.screen, (220, 225, 235), (gx0 - 2, gy0 - 2, grid_cols * cell + 3, grid_rows * cell + 3), 2
+                self.screen, (235, 240, 248), (gx0 - 2, gy0 - 2, grid_cols * cell + 3, grid_rows * cell + 3), 2
             )
 
-        # 2. Hidden activation nodes (middle column derived from live CNN conv maps)
+        # Hidden nodes (clean vertical column inside top-left card)
         hid_pts: list[tuple[int, int]] = []
         hid_vals: list[float] = []
-        n_hid = 12
-        hx = 460
+        hx = 290
         if feat_maps is not None and feat_maps.ndim == 3:
-            n_hid = min(12, feat_maps.shape[0])
+            n_hid = min(8, feat_maps.shape[0])
             for i in range(n_hid):
                 fm = feat_maps[i]
                 hv = float(np.clip(fm.mean() / max(1e-4, float(fm.max())), 0.0, 1.0))
-                hy = 62 + int(i * (150 / max(1, n_hid - 1)))
+                hy = 66 + int(i * (138 / max(1, n_hid - 1)))
                 hid_pts.append((hx, hy))
                 hid_vals.append(hv)
 
-        # 3. Output buttons stacked on the right (exact MarI/O style)
+        # Output action nodes inside right edge of the top-left card
         labels = self.action_labels
         n_out = len(action_probs) if action_probs else len(labels)
-        ox = self.width - 170
+        ox = 388
         out_pts: list[tuple[int, int]] = []
         for i in range(n_out):
-            oy = 56 + int(i * (170 / max(1, n_out - 1)))
+            oy = 62 + int(i * (146 / max(1, n_out - 1)))
             out_pts.append((ox, oy))
 
-        # Draw crisp green/red neural lines: input -> hidden -> output
+        # Sparse, razor-sharp MarI/O connections (strongest signals only -> zero spaghetti)
         if in_pts and hid_pts:
-            # Sparse representative connections from brightest/strongest grid cells
-            top_in = sorted(range(len(in_vals)), key=lambda i: abs(in_vals[i] - 0.5), reverse=True)[:28]
+            top_in = sorted(range(len(in_vals)), key=lambda i: abs(in_vals[i] - 0.5), reverse=True)[:14]
             for hi_i, (hpx, hpy) in enumerate(hid_pts):
-                hv = hid_vals[hi_i]
-                if hv < 0.08:
+                if hid_vals[hi_i] < 0.14:
                     continue
-                for k in range(3):
-                    ii = top_in[(hi_i * 3 + k) % len(top_in)]
+                for k in range(2):
+                    ii = top_in[(hi_i * 2 + k) % len(top_in)]
                     ipx, ipy = in_pts[ii]
-                    col = self.POS if (in_vals[ii] >= 0.45) else self.NEG
+                    col = (52, 235, 118) if in_vals[ii] >= 0.48 else (238, 68, 76)
                     pygame.draw.line(self.screen, col, (ipx, ipy), (hpx, hpy), 1)
 
         if hid_pts and out_pts:
             for oi, (opx, opy) in enumerate(out_pts):
                 on = oi in active_set
-                p = float(action_probs[oi]) if (action_probs and oi < len(action_probs)) else (1.0 if on else 0.0)
-                if p < 0.15 and not on:
+                if not on:
                     continue
-                col = self.POS if on else self.NEG
-                w = 2 if on else 1
                 for hi_i, (hpx, hpy) in enumerate(hid_pts):
-                    if (hi_i + oi) % 2 == 0 and hid_vals[hi_i] > 0.12:
-                        pygame.draw.line(self.screen, col, (hpx, hpy), (opx - 10, opy), w)
+                    if hid_vals[hi_i] > 0.25 and (hi_i + oi) % 2 == 0:
+                        pygame.draw.line(self.screen, (60, 255, 128), (hpx, hpy), (opx - 7, opy), 2)
 
-        # Draw hidden nodes
+        # Crisp hidden squares
         for (hpx, hpy), hv in zip(hid_pts, hid_vals):
-            shade = int(60 + hv * 195)
-            pygame.draw.rect(self.screen, (shade, shade, 40 if hv > 0.4 else shade), (hpx - 6, hpy - 6, 12, 12))
-            pygame.draw.rect(self.screen, (0, 0, 0), (hpx - 6, hpy - 6, 12, 12), 1)
+            shade = int(45 + hv * 210)
+            pygame.draw.rect(self.screen, (shade, shade, shade), (hpx - 5, hpy - 5, 10, 10))
+            pygame.draw.rect(self.screen, (15, 18, 24), (hpx - 5, hpy - 5, 10, 10), 1)
 
-        # Draw output nodes + labels (MarI/O style)
+        # Crisp MarI/O output button column (inside card right side)
         for i, (opx, opy) in enumerate(out_pts):
             on = i in active_set
             name = labels[i] if i < len(labels) else f"A{i}"
-            p = float(action_probs[i]) if (action_probs and i < len(action_probs)) else (1.0 if on else 0.0)
             pygame.draw.rect(
                 self.screen,
-                self.POS if on else (40, 44, 54),
-                (opx - 8, opy - 8, 16, 16),
+                (60, 255, 120) if on else (28, 32, 42),
+                (opx - 6, opy - 6, 12, 12),
             )
-            pygame.draw.rect(self.screen, (255, 255, 255) if on else (120, 128, 145), (opx - 8, opy - 8, 16, 16), 1)
-            txt = self.font_btn.render(f"{name:<5} {int(p * 100):3d}%", True, self.POS if on else self.MUTED)
-            self.screen.blit(txt, (opx + 16, opy - 9))
+            pygame.draw.rect(
+                self.screen,
+                (255, 255, 255) if on else (105, 114, 132),
+                (opx - 6, opy - 6, 12, 12),
+                1,
+            )
+            txt = self.font_sm.render(name, True, (255, 255, 255) if on else (130, 140, 160))
+            self.screen.blit(txt, (opx + 12, opy - 7))
+
+        # Sensor caption
+        cap = self.font_sm.render("VISION 12x9", True, (165, 175, 195))
+        self.screen.blit(cap, (gx0, gy0 + grid_rows * cell + 3))
 
     def render_frame(
         self,
