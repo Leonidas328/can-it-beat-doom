@@ -66,9 +66,12 @@ def train_sb3(
         print(f"[sb3:{algo}] Resuming from {latest_path} with tuned hyperparams: {algo_cfg}")
         model = algo_cls.load(latest_path, env=vec_env, device=device)
         # Apply updated PPO/DQN hyperparams cleanly when resuming.
-        for key in ("n_epochs", "target_kl", "ent_coef", "clip_range", "gamma"):
+        for key in ("n_epochs", "target_kl", "ent_coef", "gamma"):
             if key in algo_cfg and hasattr(model, key):
                 setattr(model, key, algo_cfg[key])
+        if "clip_range" in algo_cfg and hasattr(model, "clip_range"):
+            cr = float(algo_cfg["clip_range"])
+            model.clip_range = lambda _: cr
         if "learning_rate" in algo_cfg:
             lr = float(algo_cfg["learning_rate"])
             model.learning_rate = lr
