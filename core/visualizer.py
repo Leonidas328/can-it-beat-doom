@@ -359,7 +359,7 @@ class NeatLiveVisualizer:
 
 
 class AgentStreamViewer:
-    """Sleek live gameplay + active-controls viewer for PPO / DQN evaluation."""
+    """Sleek live gameplay + CNN vision + action probability viewer for PPO/DQN."""
 
     BG = NeatLiveVisualizer.BG
     PANEL = NeatLiveVisualizer.PANEL
@@ -368,13 +368,14 @@ class AgentStreamViewer:
     MUTED = NeatLiveVisualizer.MUTED
     ACCENT = NeatLiveVisualizer.ACCENT
     POS = NeatLiveVisualizer.POS
+    NEG = NeatLiveVisualizer.NEG
     WARN = NeatLiveVisualizer.WARN
 
     def __init__(
         self,
         title: str = "can-it-beat-doom — Live Agent",
-        width: int = 960,
-        height: int = 680,
+        width: int = 1280,
+        height: int = 720,
         action_labels: list[str] | None = None,
     ) -> None:
         import pygame
@@ -386,18 +387,138 @@ class AgentStreamViewer:
         self.height = height
         self.screen = pygame.display.set_mode((width, height))
         self.clock = pygame.time.Clock()
-        self.font_lg = pygame.font.SysFont("consolas", 20, bold=True)
+        self.font_lg = pygame.font.SysFont("consolas", 21, bold=True)
         self.font_md = pygame.font.SysFont("consolas", 14, bold=True)
         self.font_sm = pygame.font.SysFont("consolas", 12)
         self.action_labels = action_labels or []
         self.closed = False
+        self.reward_history: list[float] = []
+
+    def _draw_panel(self, rect: Any, title: str) -> None:
+        pygame = self.pygame
+        pygame.draw.rect(self.screen, self.PANEL, rect, border_radius=8)
+        pygame.draw.rect(self.screen, self.BORDER, rect, width=1, border_radius=8)
+        self.screen.blit(self.font_md.render(title, True, self.ACCENT), (rect.x + 12, rect.y + 8))
+
+    def _draw_feature_grid(
+        self,
+        rect: Any,
+        cnn_obs: np.ndarray | None,
+        feat_maps: np.ndarray | None,
+    ) -> None:
+        pygame = self.pygame
+        self._draw_panel(rect, "CNN VISION & FEATURE MAPS")
+
+        # 84x84 grayscale input (left side of panel)
+        if cnn_obs is not None:
+            arr = np.asarray(cnn_obs, dtype=np.uint8)
+            if arr.ndim == 3:
+                arr = arr[0]
+            rgb = np.stack([arr] * 3, axis=-1)
+            surf = pygame.surfarray.make_surface(np.transpose(rgb, (1, 0, 2)))
+            size = 132
+            self.screen.blit(pygame.transform.scale(surf, (size, size)), (rect.x + 12, rect.y + 34))
+            lbl = self.font_sm.render("84x84 INPUT", True, self.MUTED)
+            self.screen.blit(lbl, (rect.x + 12, rect.y + 170))
+
+        # Top-12 live CNN activation maps (4x3 grid on right side)
+        if feat_maps is not None and feat_maps.ndim == 3:
+            n_maps = min(12, feat_maps.shape[0])
+            gx0 = rect.x + 158
+            gy0 = rect.y + 34
+            tile = 40
+            gap = 6
+            for i in range(n_maps):
+                r, c = divmod(i, 4)
+                fm = feat_maps[i].astype(np.float32)
+                lo, hi = float(fm.min()), float(fm.max())
+                norm = (fm - lo) / max(1e-5, hi - lo)
+                # Cool cyan-to-white activation tint
+                rgb_fm = np.stack(
+                    [
+                        np.clip(norm * 140, 0, 255),
+                        np.clip(norm * 235, 0, 255),
+                        np.clip(40 + norm * 215, 0, 255),
+                    ],
+                    axis=-1,
+                ).astype(np.uint8)
+                s = pygame.surfarray.make_surface(np.transpose(rgb_fm, (1, 0, 2)))
+                tx = gx0 + c * (tile + gap)
+                ty = gy0 + r * (tile + gap)
+                self.screen.blit(pygame.transform.scale(s, (tile, tile)), (tx, ty))
+            lbl2 = self.font_sm.render("CONV LAYER ACTIVATIONS (TOP 12)", True, self.MUTED)
+            self.screen.blit(lbl2, (gx0, gy0 + 3 * (tile + gap) + 2))
+
+    def _draw_action_probs(
+        self,
+        rect: Any,
+        action_probs: list[float] | None,
+        active_set: set[int],
+    ) -> None:
+        pygame = self.pygame
+        self._draw_panel(rect, "POLICY OUTPUT PROBABILITIES")
+        labels = self.action_labels
+        n = len(action_probs) if action_probs else len(labels)
+        if n == 0:
+            return
+        row_h = max(18, (rect.h - 42) // n)
+        bar_x = rect.x + 70
+        bar_w = rect.w - 134
+        for i in range(n):
+            name = labels[i] if i < len(labels) else f"A{i}"
+            p = float(action_probs[i]) if (action_probs and i < len(action_probs)) else (1.0 if i in active_set else 0.0)
+            p = float(np.clip(p, 0.0, 1.0))
+            on = i in active_set
+            y = rect.y + 34 + i * row_h
+            self.screen.blit(
+                self.font_sm.render(name, True, self.POS if on else self.MUTED),
+                (rect.x + 12, y + 2),
+            )
+            bg_rect = pygame.Rect(bar_x, y + 3, bar_w, max(10, row_h - 8))
+            pygame.draw.rect(self.screen, (14, 17, 24), bg_rect, border_radius=3)
+            fill_w = int(bar_w * p)
+            if fill_w > 0:
+                pygame.draw.rect(
+                    self.screen,
+                    self.POS if on else self.ACCENT,
+                    pygame.Rect(bar_x, y + 3, fill_w, max(10, row_h - 8)),
+                    border_radius=3,
+                )
+            pygame.draw.rect(self.screen, self.BORDER, bg_rect, width=1, border_radius=3)
+            self.screen.blit(
+                self.font_sm.render(f"{p * 100:4.0f}%", True, self.TEXT if on else self.MUTED),
+                (bar_x + bar_w + 8, y + 2),
+            )
+
+    def _draw_reward_curve(self, rect: Any) -> None:
+        pygame = self.pygame
+        self._draw_panel(rect, "LIVE REWARD TRACE")
+        if len(self.reward_history) < 2:
+            return
+        vals = self.reward_history[-160:]
+        lo, hi = min(vals), max(vals)
+        span = max(1e-3, hi - lo)
+        pad_x, pad_top, pad_bot = 12, 34, 12
+        cw = rect.w - pad_x * 2
+        ch = rect.h - pad_top - pad_bot
+        pts = [
+            (
+                int(rect.x + pad_x + (i / max(1, len(vals) - 1)) * cw),
+                int(rect.y + pad_top + (1.0 - (v - lo) / span) * ch),
+            )
+            for i, v in enumerate(vals)
+        ]
+        pygame.draw.lines(self.screen, self.POS, False, pts, 2)
 
     def render_frame(
         self,
         frame_rgb: np.ndarray | None,
         active_action: Any,
         stats: dict[str, Any],
-        target_fps: int = 35,
+        target_fps: int = 9,
+        cnn_obs: np.ndarray | None = None,
+        feat_maps: np.ndarray | None = None,
+        action_probs: list[float] | None = None,
     ) -> bool:
         pygame = self.pygame
         for event in pygame.event.get():
@@ -407,34 +528,40 @@ class AgentStreamViewer:
                 self.closed = True
                 return False
 
+        self.reward_history.append(float(stats.get("ep_reward", 0.0)))
+        if len(self.reward_history) > 400:
+            self.reward_history = self.reward_history[-400:]
+
         self.screen.fill(self.BG)
         header = self.font_lg.render(
             f"{stats.get('title', 'PPO AGENT')}  —  EP {stats.get('ep', 1)}/{stats.get('episodes', 1)}  "
-            f"STEP {stats.get('step', 0)}",
+            f"STEP {stats.get('step', 0)}   (1.0x @ {target_fps} FPS)",
             True,
             self.TEXT,
         )
         self.screen.blit(header, (16, 12))
+        hint = self.font_sm.render("ESC to close", True, self.MUTED)
+        self.screen.blit(hint, (self.width - hint.get_width() - 16, 18))
 
-        game_rect = pygame.Rect(16, 46, self.width - 32, 520)
-        pygame.draw.rect(self.screen, self.PANEL, game_rect, border_radius=8)
-        pygame.draw.rect(self.screen, self.BORDER, game_rect, width=1, border_radius=8)
+        # Left gameplay panel
+        game_rect = pygame.Rect(16, 46, 720, 562)
+        self._draw_panel(game_rect, "LIVE GAME STREAM")
         if frame_rgb is not None and frame_rgb.ndim == 3:
             surf = pygame.surfarray.make_surface(np.transpose(frame_rgb, (1, 0, 2)))
-            inner = pygame.Rect(game_rect.x + 8, game_rect.y + 8, game_rect.w - 16, game_rect.h - 16)
+            inner = pygame.Rect(game_rect.x + 10, game_rect.y + 34, game_rect.w - 20, game_rect.h - 44)
             self.screen.blit(pygame.transform.smoothscale(surf, (inner.w, inner.h)), inner.topleft)
 
-        # Action strip
+        # Action strip under gameplay
         labels = self.action_labels
+        active_set = (
+            set(active_action)
+            if isinstance(active_action, (list, tuple, set))
+            else ({active_action} if active_action is not None else set())
+        )
         if labels:
-            active_set = (
-                set(active_action)
-                if isinstance(active_action, (list, tuple, set))
-                else ({active_action} if active_action is not None else set())
-            )
-            strip_y = 582
+            strip_y = 622
             gap = 6
-            btn_w = max(44, (self.width - 32 - gap * (len(labels) - 1)) // len(labels))
+            btn_w = max(44, (720 - gap * (len(labels) - 1)) // len(labels))
             for i, name in enumerate(labels):
                 bx = 16 + i * (btn_w + gap)
                 brect = pygame.Rect(bx, strip_y, btn_w, 38)
@@ -451,9 +578,14 @@ class AgentStreamViewer:
             f"CELLS: {int(stats.get('cells', 0))}   "
             f"FPS: {self.clock.get_fps():4.1f}"
         )
-        self.screen.blit(self.font_md.render(status, True, self.WARN), (16, 638))
-        hint = self.font_sm.render("ESC to close", True, self.MUTED)
-        self.screen.blit(hint, (self.width - hint.get_width() - 16, 640))
+        self.screen.blit(self.font_md.render(status, True, self.WARN), (16, 678))
+
+        # Right-hand live neural dashboard
+        rx = 752
+        rw = self.width - rx - 16
+        self._draw_feature_grid(pygame.Rect(rx, 46, rw, 200), cnn_obs, feat_maps)
+        self._draw_action_probs(pygame.Rect(rx, 260, rw, 252), action_probs, active_set)
+        self._draw_reward_curve(pygame.Rect(rx, 526, rw, 176))
 
         pygame.display.flip()
         if target_fps > 0:

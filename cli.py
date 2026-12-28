@@ -110,8 +110,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_eval.add_argument("--model", help="Explicit model/genome path")
     p_eval.add_argument("--episodes", type=int, default=5)
     p_eval.add_argument("--render", action="store_true")
-    p_eval.add_argument("--watch", action="store_true", help="Show sleek live dashboard with active buttons")
-    p_eval.add_argument("--watch-fps", type=int, default=30)
+    p_eval.add_argument("--watch", action="store_true", help="Show sleek live dashboard with CNN activations & action probs")
+    p_eval.add_argument("--watch-fps", type=int, default=0, help="Target FPS (0 = true 1.0x real-time pace)")
     p_eval.set_defaults(func=cmd_eval)
 
     return parser

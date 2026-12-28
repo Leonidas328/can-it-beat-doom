@@ -106,6 +106,41 @@ def train_sb3(
     return latest_path
 
 
+def _inspect_ppo_step(
+    model: Any, obs: np.ndarray
+) -> tuple[np.ndarray | None, list[float] | None]:
+    """Extract live CNN feature maps and action probabilities for visualization."""
+    try:
+        import torch
+
+        with torch.no_grad():
+            obs_t, _ = model.policy.obs_to_tensor(obs)
+            # Run conv stack inside NatureCNN if available
+            fe = model.policy.features_extractor
+            feat_maps = None
+            if hasattr(fe, "cnn"):
+                x = obs_t.float() / 255.0 if obs_t.dtype == torch.uint8 else obs_t.float()
+                for layer in fe.cnn:
+                    x = layer(x)
+                    if isinstance(layer, torch.nn.ReLU) and x.ndim == 4:
+                        feat_maps = x[0].detach().cpu().numpy()
+                if feat_maps is not None:
+                    # Pick top-12 most active channels for a clean visual grid
+                    order = np.argsort(feat_maps.mean(axis=(1, 2)))[::-1][:12]
+                    feat_maps = feat_maps[order]
+
+            dist = model.policy.get_distribution(obs_t)
+            inner = getattr(dist, "distribution", None)
+            probs = None
+            if inner is not None and hasattr(inner, "probs"):
+                probs = inner.probs[0].detach().cpu().numpy().ravel().tolist()
+            elif inner is not None and isinstance(inner, list):
+                probs = [float(d.probs[0, 1].item()) for d in inner]
+        return feat_maps, probs
+    except Exception:
+        return None, None
+
+
 def eval_sb3(
     cfg: GameConfig,
     adapter: GameAdapter,
@@ -113,7 +148,7 @@ def eval_sb3(
     episodes: int = 5,
     render: bool = False,
     watch: bool = False,
-    watch_fps: int = 30,
+    watch_fps: int = 0,
 ) -> tuple[float, float]:
     algo = cfg.backend
     algo_cls = ALGORITHMS[algo]
@@ -131,9 +166,13 @@ def eval_sb3(
     if watch:
         from core.visualizer import AgentStreamViewer
 
+        # Real-time 1.0x playback pace for ViZDoom (35 tics/sec / frame_skip).
+        frame_skip = int(cfg.env_kwargs.get("frame_skip", 4))
+        effective_fps = watch_fps if watch_fps > 0 else max(1, round(35 / max(1, frame_skip)))
+
         labels = list(getattr(env.unwrapped, "action_labels", None) or cfg.neat.get("action_labels") or [])
         viewer = AgentStreamViewer(
-            title=f"{cfg.name.upper()} — {algo.upper()} Live",
+            title=f"{cfg.name.upper()} — {algo.upper()} Live Neural Stream",
             action_labels=labels,
         )
         rewards: list[float] = []
@@ -145,7 +184,8 @@ def eval_sb3(
                 done = False
                 while not done:
                     action, _ = model.predict(obs, deterministic=True)
-                    obs, r, terminated, truncated, info = env.step(action)
+                    feat_maps, action_probs = _inspect_ppo_step(model, obs)
+                    next_obs, r, terminated, truncated, info = env.step(action)
                     ep_rew += float(r)
                     step_idx += 1
                     active_vis: Any = (
@@ -166,8 +206,12 @@ def eval_sb3(
                             "hp": info.get("hp", 100),
                             "cells": info.get("cells", 0),
                         },
-                        target_fps=watch_fps,
+                        target_fps=effective_fps,
+                        cnn_obs=obs,
+                        feat_maps=feat_maps,
+                        action_probs=action_probs,
                     )
+                    obs = next_obs
                     done = terminated or truncated
                     if not keep:
                         break
