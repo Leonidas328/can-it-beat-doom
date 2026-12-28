@@ -470,7 +470,7 @@ def eval_sb3(
                         _switch_to(max(0, active_lvl_idx - 1))
                     elif sig == "next" and levels:
                         _switch_to(min(len(levels) - 1, active_lvl_idx + 1))
-                    elif isinstance(sig, int) and levels:
+                    elif not isinstance(sig, bool) and isinstance(sig, int) and levels:
                         if 1 <= sig <= len(levels):
                             _switch_to(sig - 1)
                 rewards.append(ep_rew)
