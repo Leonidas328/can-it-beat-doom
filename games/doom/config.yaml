@@ -1,23 +1,25 @@
 name: doom
-backend: ppo # PPO + CnnPolicy (or switch to neat)
+backend: neat # neat (MarI/O live evolution) or ppo (deep RL)
 
 env_kwargs:
-  # Available built-in scenarios:
-  #   VizdoomDefendCenter-v1 (full arena wave combat - recommended)
-  #   VizdoomDeadlyCorridor-v1 (full corridor run to vest)
-  #   VizdoomDeathmatch-v1 (intense multi-enemy combat)
-  #   VizdoomDefendLine-v1, VizdoomHealthGathering-v1, VizdoomMyWayHome-v1,
-  #   VizdoomPredictPosition-v1, VizdoomTakeCover-v1, VizdoomBasic-v1
-  #   Full campaign maps: VizdoomFreedoom2MAP01-S1-v0 .. MAP32
-  scenario: VizdoomDefendCenter-v1
+  # Full bundled open-source Doom campaigns:
+  #   freedoom1.wad -> E1M1..E4M9   |   freedoom2.wad -> MAP01..MAP32
+  # Or pass a full path to your own DOOM.WAD / DOOM2.WAD.
+  wad: freedoom1.wad
+  map_name: E1M1
+  skill: 3
   frame_skip: 4
   obs_size: [84, 84]
+  episode_timeout: 126000
+  # MarI/O-style retry timer: reset if agent makes no new progress for N steps
+  stall_steps: 120
+  cell_size: 64.0
 
 training:
-  total_timesteps: 100000
+  total_timesteps: 200000
   n_envs: 4
-  save_freq: 10000
-  eval_freq: 10000
+  save_freq: 20000
+  eval_freq: 20000
   device: auto
 
 ppo:
@@ -34,10 +36,11 @@ dqn:
 
 neat:
   pop_size: 40
-  generations: 30
-  max_steps: 2100
-  eval_episodes: 2
-  fitness_threshold: 25.0
+  generations: 50
+  max_steps: 4500
+  eval_episodes: 1
+  fitness_threshold: 250.0
   checkpoint_interval: 5
   activation: tanh
-  num_hidden: 4
+  num_hidden: 6
+  action_labels: [FWD, BACK, STR_L, STR_R, TRN_L, TRN_R, FIRE, USE, RUN]

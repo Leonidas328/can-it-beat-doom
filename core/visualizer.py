@@ -193,9 +193,14 @@ class NeatLiveVisualizer:
 
         # Output action nodes + labels
         labels = self._get_action_labels(len(output_keys))
+        active_set = (
+            set(active_action)
+            if isinstance(active_action, (list, tuple, set))
+            else ({active_action} if active_action is not None else set())
+        )
         for i, k in enumerate(output_keys):
             x, y = pos[k]
-            is_active = active_action == i
+            is_active = i in active_set
             val = float(output_vals.get(k, 0.0))
             color = self.POS if is_active else (70, 82, 106)
             radius = 9 if is_active else 7
@@ -244,15 +249,20 @@ class NeatLiveVisualizer:
         pygame.draw.lines(self.screen, self.ACCENT, False, to_pts(self.avg_history), 2)
         pygame.draw.lines(self.screen, self.POS, False, to_pts(self.best_history), 2)
 
-    def _draw_actions_strip(self, rect: Any, n_actions: int, active_action: int | None) -> None:
+    def _draw_actions_strip(self, rect: Any, n_actions: int, active_action: Any) -> None:
         pygame = self.pygame
         labels = self._get_action_labels(n_actions)
+        active_set = (
+            set(active_action)
+            if isinstance(active_action, (list, tuple, set))
+            else ({active_action} if active_action is not None else set())
+        )
         gap = 6
-        btn_w = max(46, (rect.w - gap * (len(labels) - 1)) // max(1, len(labels)))
+        btn_w = max(40, (rect.w - gap * (len(labels) - 1)) // max(1, len(labels)))
         for i, name in enumerate(labels):
             bx = rect.x + i * (btn_w + gap)
             brect = pygame.Rect(bx, rect.y, btn_w, rect.h)
-            on = i == active_action
+            on = i in active_set
             pygame.draw.rect(self.screen, (28, 72, 48) if on else (24, 28, 38), brect, border_radius=5)
             pygame.draw.rect(self.screen, self.POS if on else self.BORDER, brect, width=2 if on else 1, border_radius=5)
             lbl = self.font_sm.render(name, True, self.POS if on else self.MUTED)
@@ -265,7 +275,7 @@ class NeatLiveVisualizer:
         neat_config: Any,
         inputs: list[float],
         outputs: list[float],
-        active_action: int | None,
+        active_action: Any,
         stats: dict[str, Any],
         target_fps: int = 35,
     ) -> bool:

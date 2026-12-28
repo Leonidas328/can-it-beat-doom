@@ -174,13 +174,19 @@ def _rollout_genome(
                 cur_stats["ep_reward"] = ep_reward
                 cur_stats["step"] = step_idx + 1
                 rgb = _extract_rgb_frame(env)
+                if isinstance(action, (list, tuple)) or hasattr(action, "__len__"):
+                    active_vis: Any = [i for i, v in enumerate(action) if int(v) != 0]
+                elif isinstance(action, (int,)):
+                    active_vis = action
+                else:
+                    active_vis = None
                 keep_going = visualizer.render_frame(
                     frame_rgb=rgb,
                     genome=genome,
                     neat_config=neat_config,
                     inputs=inputs,
                     outputs=outputs,
-                    active_action=int(action) if isinstance(action, int) else None,
+                    active_action=active_vis,
                     stats=cur_stats,
                     target_fps=watch_fps,
                 )
@@ -271,7 +277,10 @@ def train_neat(
         "gen_avg": 0.0,
         "retries": 0,
         "species": 1,
-        "scenario": str(cfg.env_kwargs.get("scenario", cfg.name)),
+        "scenario": str(
+            cfg.env_kwargs.get("scenario")
+            or f"{cfg.env_kwargs.get('wad', '')}:{cfg.env_kwargs.get('map_name', cfg.name)}"
+        ),
         "pop_size": neat_config.pop_size,
     }
     best_genome_seen = None
