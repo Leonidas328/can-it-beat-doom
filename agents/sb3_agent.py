@@ -357,15 +357,32 @@ def eval_sb3(
 
         from core.visualizer import AgentStreamViewer
 
-        # Real-time 1.0x playback pace for ViZDoom (35 tics/sec / frame_skip).
-        frame_skip = int(cfg.env_kwargs.get("frame_skip", 4))
-        effective_fps = watch_fps if watch_fps > 0 else max(1, round(35 / max(1, frame_skip)))
+        # Run the viewer/event loop at silky 165 Hz while keeping true 1.0x Doom speed!
+        # ViZDoom runs natively at 35 tics/s, and the trained policy decides every `train_skip` tics.
+        train_skip = max(1, int(cfg.env_kwargs.get("frame_skip", 4)))
+        watch_kwargs = dict(cfg.env_kwargs)
+        watch_kwargs["frame_skip"] = 1
+        watch_kwargs["stall_steps"] = int(cfg.env_kwargs.get("stall_steps", 60)) * train_skip
+        env.close()
+        env = Monitor(adapter.make_env(watch_kwargs, render_mode="rgb_array"))
+
+        # Reload model against the watch env (same obs/action space, just frame_skip=1).
+        model_cache = {str(path): algo_cls.load(path, env=env)}
+        model = model_cache[str(path)]
+
+        display_hz = watch_fps if watch_fps > 0 else 165
+        tic_period = 1.0 / 35.0  # exact 1.0x real-time Doom tic rate
 
         labels = list(getattr(env.unwrapped, "action_labels", None) or cfg.neat.get("action_labels") or [])
         viewer = AgentStreamViewer(
-            title=f"{cfg.name.upper()} — {algo.upper()} Live Neural Stream",
+            title=f"{cfg.name.upper()} — {algo.upper()} Live Neural Stream (165Hz)",
             action_labels=labels,
         )
+        if levels:
+            print("[levels] Hot-swap keys: 1-9 (or Numpad), [ / ], Left / Right, Up / Down", flush=True)
+            for lv in levels:
+                print(f"   [{lv['level']}] {lv['label']} ({lv['steps_label']} | {lv['mean_reward']:.1f} rew)", flush=True)
+
         rewards: list[float] = []
         banner_text: str | None = None
         banner_until = 0.0
@@ -392,21 +409,43 @@ def eval_sb3(
                 obs, _ = env.reset()
                 ep_rew = 0.0
                 step_idx = 0
+                tic_idx = 0
                 done = False
+                action, _ = model.predict(obs, deterministic=False)
+                feat_maps, action_probs = _inspect_ppo_step(model, obs)
+                last_info: dict[str, Any] = {}
+                last_rgb = env.render()
+                next_tic_at = time.perf_counter()
+
                 while not done:
-                    action, _ = model.predict(obs, deterministic=False)
-                    feat_maps, action_probs = _inspect_ppo_step(model, obs)
-                    next_obs, r, terminated, truncated, info = env.step(action)
-                    ep_rew += float(r)
-                    step_idx += 1
+                    now = time.perf_counter()
+                    if now >= next_tic_at:
+                        # Query policy at exact trained decision cadence (every train_skip tics).
+                        if tic_idx % train_skip == 0:
+                            action, _ = model.predict(obs, deterministic=False)
+                            feat_maps, action_probs = _inspect_ppo_step(model, obs)
+                            step_idx += 1
+                        next_obs, r, terminated, truncated, info = env.step(action)
+                        ep_rew += float(r)
+                        last_info = info
+                        last_rgb = env.render()
+                        obs = next_obs
+                        tic_idx += 1
+                        next_tic_at = max(next_tic_at + tic_period, now - tic_period)
+                        done = terminated or truncated
+
                     active_vis: Any = (
                         [i for i, v in enumerate(np.asarray(action).ravel()) if int(v) != 0]
                         if np.asarray(action).ndim >= 1
                         else int(action)
                     )
-                    lvl_label = levels[active_lvl_idx]["label"] if (levels and 0 <= active_lvl_idx < len(levels)) else ""
+                    lvl_label = (
+                        levels[active_lvl_idx]["label"]
+                        if (levels and 0 <= active_lvl_idx < len(levels))
+                        else ""
+                    )
                     sig = viewer.render_frame(
-                        frame_rgb=env.render(),
+                        frame_rgb=last_rgb,
                         active_action=active_vis,
                         stats={
                             "title": f"{cfg.name.upper()} {algo.upper()}",
@@ -416,11 +455,11 @@ def eval_sb3(
                             "episodes": episodes,
                             "step": step_idx,
                             "ep_reward": ep_rew,
-                            "kills": info.get("kills", 0),
-                            "hp": info.get("hp", 100),
-                            "cells": info.get("cells", 0),
+                            "kills": last_info.get("kills", 0),
+                            "hp": last_info.get("hp", 100),
+                            "cells": last_info.get("cells", 0),
                         },
-                        target_fps=effective_fps,
+                        target_fps=display_hz,
                         cnn_obs=obs,
                         feat_maps=feat_maps,
                         action_probs=action_probs,
@@ -434,8 +473,6 @@ def eval_sb3(
                     elif isinstance(sig, int) and levels:
                         if 1 <= sig <= len(levels):
                             _switch_to(sig - 1)
-                    obs = next_obs
-                    done = terminated or truncated
                 rewards.append(ep_rew)
                 print(f"[sb3:{algo}] episode {ep + 1}/{episodes}: reward={ep_rew:.2f}")
                 if viewer.closed:

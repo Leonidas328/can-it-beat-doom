@@ -525,9 +525,11 @@ class AgentStreamViewer:
             if event.type == pygame.KEYDOWN:
                 if pygame.K_1 <= event.key <= pygame.K_9:
                     action_signal = event.key - pygame.K_0
-                elif event.key in (pygame.K_LEFTBRACKET, pygame.K_LEFT):
+                elif pygame.K_KP1 <= event.key <= pygame.K_KP9:
+                    action_signal = event.key - pygame.K_KP1 + 1
+                elif event.key in (pygame.K_LEFTBRACKET, pygame.K_LEFT, pygame.K_DOWN):
                     action_signal = "prev"
-                elif event.key in (pygame.K_RIGHTBRACKET, pygame.K_RIGHT):
+                elif event.key in (pygame.K_RIGHTBRACKET, pygame.K_RIGHT, pygame.K_UP):
                     action_signal = "next"
 
         rew = float(stats.get("ep_reward", 0.0))
