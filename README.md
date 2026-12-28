@@ -2,21 +2,21 @@
 
 Generic, plugin-based RL & NEAT framework where each game is an isolated adapter + YAML config.
 
+Currently configured with **Doom** via ViZDoom (`games/doom`).
+
 ## Quickstart
 ```powershell
 uv venv --python 3.11
-uv pip install -r pyproject.toml
-# Optional for PC/browser screen-capture games:
-uv pip install mss opencv-python pydirectinput pygetwindow
+uv pip install gymnasium numpy pyyaml stable-baselines3 neat-python tensorboard vizdoom
 
 .venv\Scripts\python.exe cli.py list
-.venv\Scripts\python.exe cli.py train --game cartpole --backend ppo --timesteps 10000
-.venv\Scripts\python.exe cli.py eval  --game cartpole --backend ppo --episodes 5
-.venv\Scripts\python.exe cli.py train --game cartpole --backend neat --generations 10
-.venv\Scripts\python.exe cli.py eval  --game cartpole --backend neat --episodes 5
+.venv\Scripts\python.exe cli.py train --game doom --backend ppo --timesteps 50000
+.venv\Scripts\python.exe cli.py eval  --game doom --backend ppo --episodes 5 --render
+.venv\Scripts\python.exe cli.py train --game doom --backend neat --generations 20
+.venv\Scripts\python.exe cli.py eval  --game doom --backend neat --episodes 5 --render
 ```
 
-## Add a New Game
+## Add Another Game
 ```powershell
 .venv\Scripts\python.exe cli.py new-game my_game
 ```

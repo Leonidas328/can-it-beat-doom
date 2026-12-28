@@ -3,9 +3,9 @@
 Examples:
     python cli.py list
     python cli.py new-game my_game
-    python cli.py train --game cartpole --backend ppo --timesteps 25000
-    python cli.py train --game cartpole --backend neat --generations 15
-    python cli.py eval  --game cartpole --backend ppo --episodes 5
+    python cli.py train --game doom --backend ppo --timesteps 50000
+    python cli.py train --game doom --backend neat --generations 20
+    python cli.py eval  --game doom --backend ppo --episodes 5
 """
 
 from __future__ import annotations

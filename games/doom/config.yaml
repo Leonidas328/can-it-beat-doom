@@ -1,0 +1,40 @@
+name: doom
+backend: ppo # PPO + CnnPolicy (or switch to neat)
+
+env_kwargs:
+  # Available built-in scenarios:
+  #   VizdoomBasic-v1, VizdoomDeadlyCorridor-v1, VizdoomDefendCenter-v1,
+  #   VizdoomDefendLine-v1, VizdoomHealthGathering-v1, VizdoomMyWayHome-v1,
+  #   VizdoomPredictPosition-v1, VizdoomTakeCover-v1
+  scenario: VizdoomBasic-v1
+  frame_skip: 4
+  obs_size: [84, 84]
+
+training:
+  total_timesteps: 50000
+  n_envs: 4
+  save_freq: 10000
+  eval_freq: 10000
+  device: auto
+
+ppo:
+  policy: CnnPolicy
+  learning_rate: 0.00025
+  n_steps: 512
+  batch_size: 64
+  gamma: 0.99
+
+dqn:
+  policy: CnnPolicy
+  learning_rate: 0.0001
+  buffer_size: 20000
+
+neat:
+  pop_size: 30
+  generations: 30
+  max_steps: 300
+  eval_episodes: 2
+  fitness_threshold: 95.0
+  checkpoint_interval: 5
+  activation: tanh
+  num_hidden: 4
