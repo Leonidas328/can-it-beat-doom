@@ -512,14 +512,23 @@ class AgentStreamViewer:
         cnn_obs: np.ndarray | None = None,
         feat_maps: np.ndarray | None = None,
         action_probs: list[float] | None = None,
-    ) -> bool:
+    ) -> bool | str | int:
+        """Draw one frame. Returns False to quit, int (1..9) or 'prev'/'next' on level hot-swap, else True."""
         pygame = self.pygame
+        action_signal: bool | str | int = True
         for event in pygame.event.get():
             if event.type == pygame.QUIT or (
                 event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE
             ):
                 self.closed = True
                 return False
+            if event.type == pygame.KEYDOWN:
+                if pygame.K_1 <= event.key <= pygame.K_9:
+                    action_signal = event.key - pygame.K_0
+                elif event.key in (pygame.K_LEFTBRACKET, pygame.K_LEFT):
+                    action_signal = "prev"
+                elif event.key in (pygame.K_RIGHTBRACKET, pygame.K_RIGHT):
+                    action_signal = "next"
 
         rew = float(stats.get("ep_reward", 0.0))
         if rew > self.max_reward:
@@ -545,20 +554,35 @@ class AgentStreamViewer:
         bar = pygame.Surface((self.width, 38), pygame.SRCALPHA)
         bar.fill((0, 0, 0, 190))
         self.screen.blit(bar, (0, 0))
+        lvl_str = str(stats.get("level_label") or "")
+        prefix = f"[{lvl_str}]   " if lvl_str else ""
         hud = (
-            f"EP {stats.get('ep', 1)}/{stats.get('episodes', 1)}   "
-            f"Fitness: {rew:6.1f}   Max Fitness: {self.max_reward:6.1f}   "
+            f"{prefix}EP {stats.get('ep', 1)}/{stats.get('episodes', 1)}   "
+            f"Fitness: {rew:6.1f}   Max: {self.max_reward:6.1f}   "
             f"Kills: {int(stats.get('kills', 0))}   HP: {int(stats.get('hp', 100))}   "
             f"Cells: {int(stats.get('cells', 0))}"
         )
         self.screen.blit(self.font_hud.render(hud, True, self.TEXT), (18, 8))
-        hint = self.font_sm.render("ESC quit", True, self.MUTED)
+        hint_text = "1-9 / [ ] switch lvl  |  ESC quit" if lvl_str else "ESC quit"
+        hint = self.font_sm.render(hint_text, True, self.MUTED)
         self.screen.blit(hint, (self.width - hint.get_width() - 16, 12))
+
+        # Optional level-swap banner flash
+        banner = stats.get("banner")
+        if banner:
+            b_surf = self.font_hud.render(str(banner), True, self.WARN)
+            bw = b_surf.get_width() + 36
+            b_rect = pygame.Rect((self.width - bw) // 2, self.height - 84, bw, 42)
+            bg_b = pygame.Surface((b_rect.w, b_rect.h), pygame.SRCALPHA)
+            bg_b.fill((0, 0, 0, 210))
+            self.screen.blit(bg_b, b_rect.topleft)
+            pygame.draw.rect(self.screen, self.WARN, b_rect, width=2, border_radius=6)
+            self.screen.blit(b_surf, (b_rect.x + 18, b_rect.y + 10))
 
         pygame.display.flip()
         if target_fps > 0:
             self.clock.tick(target_fps)
-        return True
+        return action_signal
 
     def close(self) -> None:
         if not self.closed:

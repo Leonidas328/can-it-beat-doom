@@ -4,8 +4,35 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from agents import eval_neat, eval_sb3, train_neat, train_sb3
+from agents import eval_neat, eval_sb3, train_neat, train_sb3, train_sb3_forever
 from core.config import load_adapter, load_game_config
+
+
+def run_train_forever(
+    game: str,
+    backend_override: str | None = None,
+    chunk_steps: int = 250_000,
+    eval_episodes: int = 6,
+    min_lr: float = 2e-5,
+    lr_decay: float = 0.85,
+    max_hours: float = 0.0,
+) -> None:
+    cfg = load_game_config(game)
+    if backend_override:
+        cfg.backend = backend_override.lower()
+    adapter = load_adapter(cfg)
+    if cfg.backend in ("ppo", "dqn"):
+        train_sb3_forever(
+            cfg,
+            adapter,
+            chunk_steps=chunk_steps,
+            eval_episodes=eval_episodes,
+            min_lr=min_lr,
+            lr_decay=lr_decay,
+            max_hours=max_hours,
+        )
+        return
+    raise ValueError(f"train-forever supports PPO/DQN backends (got '{cfg.backend}').")
 
 
 def run_train(
@@ -44,7 +71,8 @@ def run_eval(
     episodes: int = 5,
     render: bool = False,
     watch: bool = False,
-    watch_fps: int = 30,
+    watch_fps: int = 0,
+    level: int | None = None,
 ) -> float:
     cfg = load_game_config(game)
     if backend_override:
@@ -60,6 +88,7 @@ def run_eval(
             render=render,
             watch=watch,
             watch_fps=watch_fps,
+            level=level,
         )
         return mean_reward
     if cfg.backend == "neat":

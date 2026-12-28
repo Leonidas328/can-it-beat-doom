@@ -16,6 +16,7 @@ from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv
 from core.adapter import GameAdapter
 from core.config import GameConfig
 from core.env_factory import GameEnvFactory
+from core.levels import load_levels, promote_level, prune_rolling_checkpoints
 
 ALGORITHMS = {
     "ppo": PPO,
@@ -152,6 +153,138 @@ def _inspect_ppo_step(
         return None, None
 
 
+def _benchmark_model(
+    model: Any,
+    env: Any,
+    episodes: int = 6,
+    deterministic: bool = False,
+) -> tuple[float, float, float]:
+    rews: list[float] = []
+    kills: list[float] = []
+    cells: list[float] = []
+    for _ in range(episodes):
+        obs, _ = env.reset()
+        done = False
+        r_sum, k, c = 0.0, 0.0, 0.0
+        while not done:
+            action, _ = model.predict(obs, deterministic=deterministic)
+            obs, r, term, trunc, info = env.step(action)
+            r_sum += float(r)
+            k = max(k, float(info.get("kills", 0.0)))
+            c = max(c, float(info.get("cells", 0.0)))
+            done = term or trunc
+        rews.append(r_sum)
+        kills.append(k)
+        cells.append(c)
+    return float(np.mean(rews)), float(np.mean(kills)), float(np.mean(cells))
+
+
+def train_sb3_forever(
+    cfg: GameConfig,
+    adapter: GameAdapter,
+    chunk_steps: int = 250_000,
+    eval_episodes: int = 6,
+    min_lr: float = 2e-5,
+    lr_decay: float = 0.85,
+    max_hours: float = 0.0,
+) -> None:
+    """Continuous overnight PPO/DQN training with auto-level promotion & LR decay."""
+    import time
+    from datetime import datetime
+
+    algo = cfg.backend
+    if algo not in ALGORITHMS:
+        raise ValueError(f"Unsupported SB3 backend '{algo}'. Choose from {list(ALGORITHMS)}")
+
+    run_dir = cfg.run_dir / algo
+    run_dir.mkdir(parents=True, exist_ok=True)
+    log_path = run_dir / "overnight.log"
+    ckpt_dir = run_dir / "checkpoints"
+    latest_path = _model_path(run_dir, algo)
+
+    start_ts = time.time()
+    best_rew = float("-inf")
+    existing = load_levels(run_dir)
+    if existing:
+        best_rew = max(float(l.get("mean_reward", float("-inf"))) for l in existing)
+    plateau_chunks = 0
+    chunk_idx = 0
+
+    def _log(msg: str) -> None:
+        line = f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] {msg}"
+        print(line, flush=True)
+        with log_path.open("a", encoding="utf-8") as f:
+            f.write(line + "\n")
+
+    base_lr = float(getattr(cfg, algo).get("learning_rate", 1e-4))
+    cur_lr = base_lr
+    _log(
+        f"OVERNIGHT START game={cfg.name} algo={algo} chunk={chunk_steps} "
+        f"lr={cur_lr} min_lr={min_lr} best_rew={best_rew:.2f} max_hours={max_hours}"
+    )
+
+    try:
+        while True:
+            if max_hours > 0 and (time.time() - start_ts) >= max_hours * 3600.0:
+                _log(f"Reached max_hours={max_hours}. Stopping cleanly.")
+                break
+
+            chunk_idx += 1
+            getattr(cfg, algo)["learning_rate"] = cur_lr
+            resume = latest_path.is_file()
+            _log(f"--- Chunk {chunk_idx} start (steps+={chunk_steps}, lr={cur_lr:.2e}, resume={resume}) ---")
+            try:
+                train_sb3(cfg, adapter, total_timesteps=chunk_steps, resume=resume)
+            except Exception as exc:
+                _log(f"ERROR during chunk {chunk_idx}: {exc}. Retrying in 10s...")
+                time.sleep(10)
+                continue
+
+            # Evaluate latest checkpoint honestly (stochastic matches live MultiBinary play)
+            eval_env = adapter.make_env(cfg.env_kwargs, render_mode=None)
+            model = ALGORITHMS[algo].load(latest_path)
+            total_steps = int(getattr(model, "num_timesteps", chunk_idx * chunk_steps))
+            mean_rew, avg_kills, avg_cells = _benchmark_model(
+                model, eval_env, episodes=eval_episodes, deterministic=False
+            )
+            eval_env.close()
+
+            promoted = promote_level(
+                run_dir,
+                latest_path,
+                steps=total_steps,
+                mean_reward=mean_rew,
+                avg_kills=avg_kills,
+                avg_cells=avg_cells,
+            )
+            if promoted:
+                best_rew = max(best_rew, mean_rew)
+                plateau_chunks = 0
+                _log(
+                    f"PROMOTED {promoted['label']} ({promoted['steps_label']})! "
+                    f"rew={mean_rew:.2f} kills={avg_kills:.2f} cells={avg_cells:.1f}"
+                )
+            else:
+                if mean_rew > best_rew:
+                    best_rew = mean_rew
+                    plateau_chunks = 0
+                else:
+                    plateau_chunks += 1
+                _log(
+                    f"Chunk {chunk_idx} done: steps={total_steps} "
+                    f"rew={mean_rew:.2f} kills={avg_kills:.2f} cells={avg_cells:.1f} "
+                    f"(best={best_rew:.2f}, plateau={plateau_chunks})"
+                )
+                if plateau_chunks >= 2 and cur_lr > min_lr:
+                    cur_lr = max(min_lr, cur_lr * lr_decay)
+                    plateau_chunks = 0
+                    _log(f"Plateau detected -> lowering learning_rate to {cur_lr:.2e}")
+
+            prune_rolling_checkpoints(ckpt_dir, keep_last=3)
+    except KeyboardInterrupt:
+        _log("Stopped cleanly by user (Ctrl+C). All promoted levels & latest model saved.")
+
+
 def eval_sb3(
     cfg: GameConfig,
     adapter: GameAdapter,
@@ -160,15 +293,24 @@ def eval_sb3(
     render: bool = False,
     watch: bool = False,
     watch_fps: int = 0,
+    level: int | None = None,
 ) -> tuple[float, float]:
     algo = cfg.backend
     algo_cls = ALGORITHMS[algo]
     run_dir = cfg.run_dir / algo
+    levels = load_levels(run_dir)
 
     latest = _model_path(run_dir, algo)
     best = run_dir / "best" / "best_model.zip"
+    active_lvl_idx = -1
     if model_path:
         path = Path(model_path)
+    elif level is not None and levels:
+        match = [i for i, l in enumerate(levels) if int(l.get("level", -1)) == level]
+        if not match:
+            raise FileNotFoundError(f"Level {level} not found. Available: {[l['label'] for l in levels]}")
+        active_lvl_idx = match[0]
+        path = Path(levels[active_lvl_idx]["path"])
     elif latest.is_file() and best.is_file():
         # Prefer whichever checkpoint was trained more recently (avoids stale best_model.zip
         # left over from an earlier run with a different observation space or eval_freq=0).
@@ -180,10 +322,16 @@ def eval_sb3(
     if not path.is_file():
         raise FileNotFoundError(f"No trained {algo} model found for '{cfg.name}' in {run_dir}")
 
+    if active_lvl_idx < 0 and levels:
+        active_lvl_idx = len(levels) - 1
+
     rm = "rgb_array" if watch else ("human" if render else None)
     env = Monitor(adapter.make_env(cfg.env_kwargs, render_mode=rm))
-    model = algo_cls.load(path, env=env)
+    model_cache: dict[str, Any] = {str(path): algo_cls.load(path, env=env)}
+    model = model_cache[str(path)]
     if watch:
+        import time
+
         from core.visualizer import AgentStreamViewer
 
         # Real-time 1.0x playback pace for ViZDoom (35 tics/sec / frame_skip).
@@ -196,6 +344,26 @@ def eval_sb3(
             action_labels=labels,
         )
         rewards: list[float] = []
+        banner_text: str | None = None
+        banner_until = 0.0
+
+        def _switch_to(idx: int) -> None:
+            nonlocal active_lvl_idx, model, banner_text, banner_until
+            if not levels or idx < 0 or idx >= len(levels):
+                return
+            entry = levels[idx]
+            p_str = str(entry["path"])
+            if p_str not in model_cache:
+                model_cache[p_str] = algo_cls.load(p_str, env=env)
+            model = model_cache[p_str]
+            active_lvl_idx = idx
+            banner_text = (
+                f"SWITCHED -> {entry['label']} ({entry['steps_label']} | "
+                f"{entry['mean_reward']:.1f} rew | {entry.get('avg_kills', 0):.1f} kills)"
+            )
+            banner_until = time.time() + 2.0
+            print(f"[levels] {banner_text}", flush=True)
+
         try:
             for ep in range(episodes):
                 obs, _ = env.reset()
@@ -213,11 +381,14 @@ def eval_sb3(
                         if np.asarray(action).ndim >= 1
                         else int(action)
                     )
-                    keep = viewer.render_frame(
+                    lvl_label = levels[active_lvl_idx]["label"] if (levels and 0 <= active_lvl_idx < len(levels)) else ""
+                    sig = viewer.render_frame(
                         frame_rgb=env.render(),
                         active_action=active_vis,
                         stats={
                             "title": f"{cfg.name.upper()} {algo.upper()}",
+                            "level_label": lvl_label,
+                            "banner": banner_text if time.time() < banner_until else None,
                             "ep": ep + 1,
                             "episodes": episodes,
                             "step": step_idx,
@@ -231,10 +402,17 @@ def eval_sb3(
                         feat_maps=feat_maps,
                         action_probs=action_probs,
                     )
+                    if sig is False:
+                        break
+                    if sig == "prev" and levels:
+                        _switch_to(max(0, active_lvl_idx - 1))
+                    elif sig == "next" and levels:
+                        _switch_to(min(len(levels) - 1, active_lvl_idx + 1))
+                    elif isinstance(sig, int) and levels:
+                        if 1 <= sig <= len(levels):
+                            _switch_to(sig - 1)
                     obs = next_obs
                     done = terminated or truncated
-                    if not keep:
-                        break
                 rewards.append(ep_rew)
                 print(f"[sb3:{algo}] episode {ep + 1}/{episodes}: reward={ep_rew:.2f}")
                 if viewer.closed:
