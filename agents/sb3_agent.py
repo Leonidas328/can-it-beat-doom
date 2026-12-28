@@ -154,9 +154,18 @@ def eval_sb3(
     algo_cls = ALGORITHMS[algo]
     run_dir = cfg.run_dir / algo
 
-    path = Path(model_path) if model_path else (run_dir / "best" / "best_model.zip")
-    if not path.is_file():
-        path = _model_path(run_dir, algo)
+    latest = _model_path(run_dir, algo)
+    best = run_dir / "best" / "best_model.zip"
+    if model_path:
+        path = Path(model_path)
+    elif latest.is_file() and best.is_file():
+        # Prefer whichever checkpoint was trained more recently (avoids stale best_model.zip
+        # left over from an earlier run with a different observation space or eval_freq=0).
+        path = latest if latest.stat().st_mtime >= best.stat().st_mtime else best
+    elif latest.is_file():
+        path = latest
+    else:
+        path = best
     if not path.is_file():
         raise FileNotFoundError(f"No trained {algo} model found for '{cfg.name}' in {run_dir}")
 
