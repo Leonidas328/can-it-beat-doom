@@ -116,9 +116,29 @@ def eval_sb3(
 
     env = Monitor(adapter.make_env(cfg.env_kwargs, render_mode="human" if render else None))
     model = algo_cls.load(path, env=env)
-    mean_reward, std_reward = evaluate_policy(
-        model, env, n_eval_episodes=episodes, deterministic=True, render=render
-    )
+    if render:
+        import time
+
+        frame_skip = int(cfg.env_kwargs.get("frame_skip", 1))
+        step_delay = frame_skip / 35.0
+        rewards: list[float] = []
+        for ep in range(episodes):
+            obs, _ = env.reset()
+            ep_rew = 0.0
+            done = False
+            while not done:
+                action, _ = model.predict(obs, deterministic=True)
+                obs, r, terminated, truncated, _ = env.step(action)
+                ep_rew += float(r)
+                time.sleep(step_delay)
+                done = terminated or truncated
+            print(f"[sb3:{algo}] episode {ep + 1}/{episodes}: reward={ep_rew:.2f}")
+            rewards.append(ep_rew)
+        mean_reward, std_reward = float(np.mean(rewards)), float(np.std(rewards))
+    else:
+        mean_reward, std_reward = evaluate_policy(
+            model, env, n_eval_episodes=episodes, deterministic=True, render=False
+        )
     env.close()
     print(
         f"[sb3:{algo}] {cfg.name} ({path.name}): "

@@ -3,15 +3,18 @@ backend: ppo # PPO + CnnPolicy (or switch to neat)
 
 env_kwargs:
   # Available built-in scenarios:
-  #   VizdoomBasic-v1, VizdoomDeadlyCorridor-v1, VizdoomDefendCenter-v1,
+  #   VizdoomDefendCenter-v1 (full arena wave combat - recommended)
+  #   VizdoomDeadlyCorridor-v1 (full corridor run to vest)
+  #   VizdoomDeathmatch-v1 (intense multi-enemy combat)
   #   VizdoomDefendLine-v1, VizdoomHealthGathering-v1, VizdoomMyWayHome-v1,
-  #   VizdoomPredictPosition-v1, VizdoomTakeCover-v1
-  scenario: VizdoomBasic-v1
+  #   VizdoomPredictPosition-v1, VizdoomTakeCover-v1, VizdoomBasic-v1
+  #   Full campaign maps: VizdoomFreedoom2MAP01-S1-v0 .. MAP32
+  scenario: VizdoomDefendCenter-v1
   frame_skip: 4
   obs_size: [84, 84]
 
 training:
-  total_timesteps: 50000
+  total_timesteps: 100000
   n_envs: 4
   save_freq: 10000
   eval_freq: 10000
@@ -30,11 +33,11 @@ dqn:
   buffer_size: 20000
 
 neat:
-  pop_size: 30
+  pop_size: 40
   generations: 30
-  max_steps: 300
+  max_steps: 2100
   eval_episodes: 2
-  fitness_threshold: 95.0
+  fitness_threshold: 25.0
   checkpoint_interval: 5
   activation: tanh
   num_hidden: 4

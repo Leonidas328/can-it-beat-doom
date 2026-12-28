@@ -122,8 +122,13 @@ def _rollout_genome(
     episodes: int = 1,
     render: bool = False,
 ) -> float:
+    import time
+
     net = neat.nn.FeedForwardNetwork.create(genome, neat_config)
     env = adapter.make_env(cfg.env_kwargs, render_mode="human" if render else None)
+    # Match human playback pace when rendering (ViZDoom runs at 35 tics/sec).
+    frame_skip = int(cfg.env_kwargs.get("frame_skip", 1))
+    step_delay = (frame_skip / 35.0) if render else 0.0
     total = 0.0
     for _ in range(episodes):
         obs, _ = env.reset()
@@ -134,6 +139,8 @@ def _rollout_genome(
             action = adapter.action_from_neat(outputs, env.action_space)
             obs, reward, terminated, truncated, _ = env.step(action)
             ep_reward += float(reward)
+            if step_delay:
+                time.sleep(step_delay)
             if terminated or truncated:
                 break
         total += ep_reward
