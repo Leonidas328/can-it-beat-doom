@@ -11,9 +11,23 @@ from stable_baselines3.common.callbacks import CallbackList, CheckpointCallback,
 from stable_baselines3.common.env_util import make_vec_env
 from stable_baselines3.common.evaluation import evaluate_policy
 from stable_baselines3.common.monitor import Monitor
+from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv
 
 from core.adapter import GameAdapter
-from core.config import GameConfig
+from core.config import GameConfig, load_adapter, load_game_config
+
+
+class _GameEnvFactory:
+    """Picklable factory required for SubprocVecEnv on Windows (spawn)."""
+
+    def __init__(self, game_name: str, env_kwargs: dict[str, Any]) -> None:
+        self.game_name = game_name
+        self.env_kwargs = env_kwargs
+
+    def __call__(self) -> Any:
+        cfg = load_game_config(self.game_name)
+        adapter = load_adapter(cfg)
+        return adapter.make_env(self.env_kwargs, render_mode=None)
 
 ALGORITHMS = {
     "ppo": PPO,
@@ -51,10 +65,13 @@ def train_sb3(
     ckpt_dir.mkdir(parents=True, exist_ok=True)
     best_dir.mkdir(parents=True, exist_ok=True)
 
-    def _make_env():
-        return adapter.make_env(cfg.env_kwargs, render_mode=None)
-
-    vec_env = make_vec_env(_make_env, n_envs=n_envs)
+    use_subproc = bool(cfg.training.get("subproc", n_envs > 1))
+    vec_cls = SubprocVecEnv if (use_subproc and n_envs > 1) else DummyVecEnv
+    vec_env = make_vec_env(
+        _GameEnvFactory(cfg.name, dict(cfg.env_kwargs)),
+        n_envs=n_envs,
+        vec_env_cls=vec_cls,
+    )
     eval_env = Monitor(adapter.make_env(cfg.env_kwargs, render_mode=None))
 
     latest_path = _model_path(run_dir, algo)

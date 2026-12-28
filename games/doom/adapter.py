@@ -69,7 +69,14 @@ class DoomMissionEnv(gym.Env):
         game.set_doom_game_path(wad_path)
         game.set_doom_map(map_name)
         game.set_doom_skill(self.skill)
-        game.set_screen_resolution(vzd.ScreenResolution.RES_320X240)
+        # Use fast 160x120 software rendering when training headless (still downsampled to 84x84).
+        # Keep crisp 320x240 when rendering/watching live.
+        res = (
+            vzd.ScreenResolution.RES_320X240
+            if render_mode in ("human", "rgb_array")
+            else vzd.ScreenResolution.RES_160X120
+        )
+        game.set_screen_resolution(res)
         game.set_screen_format(vzd.ScreenFormat.RGB24)
         if self.enable_semantic:
             game.set_depth_buffer_enabled(True)

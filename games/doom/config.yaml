@@ -17,7 +17,8 @@ env_kwargs:
 
 training:
   total_timesteps: 200000
-  n_envs: 4
+  n_envs: 8
+  subproc: true
   save_freq: 20000
   eval_freq: 20000
   device: auto
