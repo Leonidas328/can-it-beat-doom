@@ -56,6 +56,8 @@ def cmd_train(args: argparse.Namespace) -> None:
         generations=args.generations,
         resume=args.resume,
         resume_checkpoint=args.resume_checkpoint,
+        watch=args.watch,
+        watch_fps=args.watch_fps,
     )
 
 
@@ -87,6 +89,17 @@ def build_parser() -> argparse.ArgumentParser:
     p_train.add_argument("--generations", type=int, help="Number of generations (NEAT)")
     p_train.add_argument("--resume", action="store_true", help="Resume latest SB3 checkpoint")
     p_train.add_argument("--resume-checkpoint", help="Path to NEAT checkpoint file")
+    p_train.add_argument(
+        "--watch",
+        action="store_true",
+        help="Show continuous MarI/O-style live stream during NEAT training",
+    )
+    p_train.add_argument(
+        "--watch-fps",
+        type=int,
+        default=30,
+        help="Target FPS for --watch live stream (0 = uncapped)",
+    )
     p_train.set_defaults(func=cmd_train)
 
     p_eval = sub.add_parser("eval", help="Evaluate a trained agent")

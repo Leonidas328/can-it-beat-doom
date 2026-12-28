@@ -15,6 +15,8 @@ def run_train(
     generations: int | None = None,
     resume: bool = False,
     resume_checkpoint: str | None = None,
+    watch: bool = False,
+    watch_fps: int = 30,
 ) -> Path:
     cfg = load_game_config(game)
     if backend_override:
@@ -25,7 +27,12 @@ def run_train(
         return train_sb3(cfg, adapter, total_timesteps=timesteps, resume=resume)
     if cfg.backend == "neat":
         return train_neat(
-            cfg, adapter, generations=generations, resume_checkpoint=resume_checkpoint
+            cfg,
+            adapter,
+            generations=generations,
+            resume_checkpoint=resume_checkpoint,
+            watch=watch,
+            watch_fps=watch_fps,
         )
     raise ValueError(f"Unknown backend '{cfg.backend}'. Use one of: ppo, dqn, neat.")
 

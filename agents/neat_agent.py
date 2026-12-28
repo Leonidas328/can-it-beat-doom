@@ -113,6 +113,30 @@ survival_threshold = 0.2
     return target_path
 
 
+def _extract_rgb_frame(env: gym.Env) -> Any:
+    """Best-effort grab of the crisp RGB frame from a wrapped Gymnasium env."""
+    try:
+        frame = env.render()
+        if frame is not None:
+            return frame
+    except Exception:
+        pass
+    base = env.unwrapped
+    state = getattr(base, "state", None)
+    if state is not None and getattr(state, "screen_buffer", None) is not None:
+        import numpy as np
+
+        buf = state.screen_buffer
+        if buf.ndim == 3 and buf.shape[0] in (1, 3):
+            buf = np.transpose(buf, (1, 2, 0))
+        if buf.ndim == 2:
+            buf = np.stack([buf] * 3, axis=-1)
+        elif buf.ndim == 3 and buf.shape[2] == 1:
+            buf = np.repeat(buf, 3, axis=2)
+        return buf
+    return None
+
+
 def _rollout_genome(
     genome: Any,
     neat_config: neat.Config,
@@ -122,6 +146,9 @@ def _rollout_genome(
     episodes: int = 1,
     render: bool = False,
     env: gym.Env | None = None,
+    visualizer: Any | None = None,
+    stats: dict[str, Any] | None = None,
+    watch_fps: int = 30,
 ) -> float:
     import time
 
@@ -131,20 +158,41 @@ def _rollout_genome(
         env = adapter.make_env(cfg.env_kwargs, render_mode="human" if render else None)
     # Match human playback pace when rendering (ViZDoom runs at 35 tics/sec).
     frame_skip = int(cfg.env_kwargs.get("frame_skip", 1))
-    step_delay = (frame_skip / 35.0) if render else 0.0
+    step_delay = (frame_skip / 35.0) if (render and visualizer is None) else 0.0
     total = 0.0
-    for _ in range(episodes):
+    for ep in range(episodes):
         obs, _ = env.reset()
         ep_reward = 0.0
-        for _ in range(max_steps):
+        for step_idx in range(max_steps):
             inputs = adapter.preprocess_obs_for_neat(obs)
             outputs = net.activate(inputs)
             action = adapter.action_from_neat(outputs, env.action_space)
             obs, reward, terminated, truncated, _ = env.step(action)
             ep_reward += float(reward)
-            if step_delay:
+            if visualizer is not None:
+                cur_stats = dict(stats or {})
+                cur_stats["ep_reward"] = ep_reward
+                cur_stats["step"] = step_idx + 1
+                rgb = _extract_rgb_frame(env)
+                keep_going = visualizer.render_frame(
+                    frame_rgb=rgb,
+                    genome=genome,
+                    neat_config=neat_config,
+                    inputs=inputs,
+                    outputs=outputs,
+                    active_action=int(action) if isinstance(action, int) else None,
+                    stats=cur_stats,
+                    target_fps=watch_fps,
+                )
+                if not keep_going:
+                    if owns_env:
+                        env.close()
+                    return total / max(1, ep)
+            elif step_delay:
                 time.sleep(step_delay)
             if terminated or truncated:
+                if stats is not None:
+                    stats["retries"] = int(stats.get("retries", 0)) + 1
                 break
         total += ep_reward
     if owns_env:
@@ -157,6 +205,8 @@ def train_neat(
     adapter: GameAdapter,
     generations: int | None = None,
     resume_checkpoint: str | None = None,
+    watch: bool = False,
+    watch_fps: int = 30,
 ) -> Path:
     run_dir = cfg.run_dir / "neat"
     ckpt_dir = run_dir / "checkpoints"
@@ -193,11 +243,49 @@ def train_neat(
         )
     )
 
-    shared_env = adapter.make_env(cfg.env_kwargs, render_mode=None)
+    shared_env = adapter.make_env(
+        cfg.env_kwargs, render_mode="rgb_array" if watch else None
+    )
+    visualizer = None
+    if watch:
+        from core.visualizer import NeatLiveVisualizer
+
+        labels = list(cfg.neat.get("action_labels") or [])
+        if not labels:
+            try:
+                btns = getattr(shared_env.unwrapped, "game", None)
+                if btns is not None:
+                    raw_btns = [str(b).split(".")[-1][:6] for b in btns.get_available_buttons()]
+                    labels = (["NOOP"] + raw_btns)[:num_outputs]
+            except Exception:
+                labels = []
+        visualizer = NeatLiveVisualizer(
+            title=f"{cfg.name.upper()} — NEAT Live Stream",
+            action_labels=labels,
+        )
+
+    state: dict[str, Any] = {
+        "gen": 0,
+        "best_ever": float("-inf"),
+        "gen_best": 0.0,
+        "gen_avg": 0.0,
+        "retries": 0,
+        "species": 1,
+        "scenario": str(cfg.env_kwargs.get("scenario", cfg.name)),
+        "pop_size": neat_config.pop_size,
+    }
+    best_genome_seen = None
+
+    class _EarlyStop(Exception):
+        pass
 
     def eval_genomes(genomes, config):
-        for _, genome in genomes:
-            genome.fitness = _rollout_genome(
+        nonlocal best_genome_seen
+        fits: list[float] = []
+        state["species"] = len(getattr(pop.species, "species", {})) or 1
+        for idx, (_, genome) in enumerate(genomes, start=1):
+            state["genome_idx"] = idx
+            fitness = _rollout_genome(
                 genome,
                 config,
                 cfg,
@@ -205,16 +293,39 @@ def train_neat(
                 max_steps=max_steps,
                 episodes=eval_episodes,
                 env=shared_env,
+                visualizer=visualizer,
+                stats=state,
+                watch_fps=watch_fps,
             )
+            genome.fitness = fitness
+            fits.append(fitness)
+            if fitness > state["best_ever"]:
+                state["best_ever"] = fitness
+                best_genome_seen = genome
+            if visualizer is not None and visualizer.closed:
+                raise _EarlyStop()
+        if fits:
+            state["gen_best"] = max(fits)
+            state["gen_avg"] = sum(fits) / len(fits)
+            if visualizer is not None:
+                visualizer.record_generation(state["gen_best"], state["gen_avg"])
+        state["gen"] += 1
 
     try:
         winner = pop.run(eval_genomes, n_gen)
+    except _EarlyStop:
+        print("[neat] Stopped cleanly by viewer window.")
+        winner = best_genome_seen
     finally:
         shared_env.close()
+        if visualizer is not None:
+            visualizer.close()
+
     winner_path = run_dir / "best_genome.pkl"
-    with winner_path.open("wb") as f:
-        pickle.dump(winner, f)
-    print(f"[neat] Best genome fitness={winner.fitness:.2f} saved to {winner_path}")
+    if winner is not None:
+        with winner_path.open("wb") as f:
+            pickle.dump(winner, f)
+        print(f"[neat] Best genome fitness={winner.fitness:.2f} saved to {winner_path}")
     return winner_path
 
 
