@@ -178,12 +178,21 @@ class NeatLiveVisualizer:
             width = 1 if mag < 0.55 else 2
             pygame.draw.line(self.screen, color, pos[src], pos[dst], width)
 
-        # Input vision grid squares (MarI/O look)
+        # Input vision grid squares (MarI/O Doom-Sight color coding)
+        #   < 0.0  -> Enemy (red)
+        #   > 1.05 -> Pickup / item / ammo (green)
+        #   0..1   -> Corridor depth (dark = near wall, bright blue-white = open)
         for k in input_keys:
-            v = float(np.clip(input_vals.get(k, 0.0), 0.0, 1.0))
-            shade = int(28 + v * 227)
+            v = float(input_vals.get(k, 0.0))
+            if v < -0.1:
+                cell_col = (240, 64, 72)
+            elif v > 1.05:
+                cell_col = (56, 232, 132)
+            else:
+                d = float(np.clip(v, 0.0, 1.0))
+                cell_col = (int(26 + d * 180), int(30 + d * 205), int(42 + d * 213))
             x, y = pos[k]
-            pygame.draw.rect(self.screen, (shade, shade, int(min(255, shade + 12))), (x - 4, y - 4, 8, 8))
+            pygame.draw.rect(self.screen, cell_col, (x - 4, y - 4, 8, 8))
 
         # Hidden nodes
         for k in hidden_keys:
@@ -337,6 +346,114 @@ class NeatLiveVisualizer:
             self.MUTED,
         )
         self.screen.blit(foot, (tele_rect.x + 12, tele_rect.bottom - 32))
+
+        pygame.display.flip()
+        if target_fps > 0:
+            self.clock.tick(target_fps)
+        return True
+
+    def close(self) -> None:
+        if not self.closed:
+            self.closed = True
+            self.pygame.quit()
+
+
+class AgentStreamViewer:
+    """Sleek live gameplay + active-controls viewer for PPO / DQN evaluation."""
+
+    BG = NeatLiveVisualizer.BG
+    PANEL = NeatLiveVisualizer.PANEL
+    BORDER = NeatLiveVisualizer.BORDER
+    TEXT = NeatLiveVisualizer.TEXT
+    MUTED = NeatLiveVisualizer.MUTED
+    ACCENT = NeatLiveVisualizer.ACCENT
+    POS = NeatLiveVisualizer.POS
+    WARN = NeatLiveVisualizer.WARN
+
+    def __init__(
+        self,
+        title: str = "can-it-beat-doom — Live Agent",
+        width: int = 960,
+        height: int = 680,
+        action_labels: list[str] | None = None,
+    ) -> None:
+        import pygame
+
+        self.pygame = pygame
+        pygame.init()
+        pygame.display.set_caption(title)
+        self.width = width
+        self.height = height
+        self.screen = pygame.display.set_mode((width, height))
+        self.clock = pygame.time.Clock()
+        self.font_lg = pygame.font.SysFont("consolas", 20, bold=True)
+        self.font_md = pygame.font.SysFont("consolas", 14, bold=True)
+        self.font_sm = pygame.font.SysFont("consolas", 12)
+        self.action_labels = action_labels or []
+        self.closed = False
+
+    def render_frame(
+        self,
+        frame_rgb: np.ndarray | None,
+        active_action: Any,
+        stats: dict[str, Any],
+        target_fps: int = 35,
+    ) -> bool:
+        pygame = self.pygame
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT or (
+                event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE
+            ):
+                self.closed = True
+                return False
+
+        self.screen.fill(self.BG)
+        header = self.font_lg.render(
+            f"{stats.get('title', 'PPO AGENT')}  —  EP {stats.get('ep', 1)}/{stats.get('episodes', 1)}  "
+            f"STEP {stats.get('step', 0)}",
+            True,
+            self.TEXT,
+        )
+        self.screen.blit(header, (16, 12))
+
+        game_rect = pygame.Rect(16, 46, self.width - 32, 520)
+        pygame.draw.rect(self.screen, self.PANEL, game_rect, border_radius=8)
+        pygame.draw.rect(self.screen, self.BORDER, game_rect, width=1, border_radius=8)
+        if frame_rgb is not None and frame_rgb.ndim == 3:
+            surf = pygame.surfarray.make_surface(np.transpose(frame_rgb, (1, 0, 2)))
+            inner = pygame.Rect(game_rect.x + 8, game_rect.y + 8, game_rect.w - 16, game_rect.h - 16)
+            self.screen.blit(pygame.transform.smoothscale(surf, (inner.w, inner.h)), inner.topleft)
+
+        # Action strip
+        labels = self.action_labels
+        if labels:
+            active_set = (
+                set(active_action)
+                if isinstance(active_action, (list, tuple, set))
+                else ({active_action} if active_action is not None else set())
+            )
+            strip_y = 582
+            gap = 6
+            btn_w = max(44, (self.width - 32 - gap * (len(labels) - 1)) // len(labels))
+            for i, name in enumerate(labels):
+                bx = 16 + i * (btn_w + gap)
+                brect = pygame.Rect(bx, strip_y, btn_w, 38)
+                on = i in active_set
+                pygame.draw.rect(self.screen, (28, 72, 48) if on else (24, 28, 38), brect, border_radius=5)
+                pygame.draw.rect(self.screen, self.POS if on else self.BORDER, brect, width=2 if on else 1, border_radius=5)
+                lbl = self.font_sm.render(name, True, self.POS if on else self.MUTED)
+                self.screen.blit(lbl, (brect.centerx - lbl.get_width() // 2, brect.centery - lbl.get_height() // 2))
+
+        status = (
+            f"REWARD: {stats.get('ep_reward', 0.0):+6.2f}   "
+            f"KILLS: {int(stats.get('kills', 0))}   "
+            f"HP: {int(stats.get('hp', 100))}   "
+            f"CELLS: {int(stats.get('cells', 0))}   "
+            f"FPS: {self.clock.get_fps():4.1f}"
+        )
+        self.screen.blit(self.font_md.render(status, True, self.WARN), (16, 638))
+        hint = self.font_sm.render("ESC to close", True, self.MUTED)
+        self.screen.blit(hint, (self.width - hint.get_width() - 16, 640))
 
         pygame.display.flip()
         if target_fps > 0:

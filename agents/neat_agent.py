@@ -13,10 +13,17 @@ from core.adapter import GameAdapter
 from core.config import GameConfig
 
 
+def _call_preprocess(adapter: GameAdapter, obs: Any, env: gym.Env) -> list[float]:
+    try:
+        return adapter.preprocess_obs_for_neat(obs, env=env)
+    except TypeError:
+        return adapter.preprocess_obs_for_neat(obs)
+
+
 def _infer_io_sizes(cfg: GameConfig, adapter: GameAdapter) -> tuple[int, int]:
     env = adapter.make_env(cfg.env_kwargs, render_mode=None)
     obs, _ = env.reset()
-    num_inputs = len(adapter.preprocess_obs_for_neat(obs))
+    num_inputs = len(_call_preprocess(adapter, obs, env))
     if isinstance(env.action_space, gym.spaces.Discrete):
         num_outputs = int(env.action_space.n)
     elif isinstance(env.action_space, gym.spaces.Box):
@@ -167,7 +174,7 @@ def _rollout_genome(
         obs, _ = env.reset()
         ep_reward = 0.0
         for step_idx in range(max_steps):
-            inputs = adapter.preprocess_obs_for_neat(obs)
+            inputs = _call_preprocess(adapter, obs, env)
             outputs = net.activate(inputs)
             action = adapter.action_from_neat(outputs, env.action_space)
             obs, reward, terminated, truncated, _ = env.step(action)

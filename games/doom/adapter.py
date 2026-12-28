@@ -69,6 +69,8 @@ class DoomMissionEnv(gym.Env):
         game.set_doom_skill(self.skill)
         game.set_screen_resolution(vzd.ScreenResolution.RES_320X240)
         game.set_screen_format(vzd.ScreenFormat.RGB24)
+        game.set_depth_buffer_enabled(True)
+        game.set_labels_buffer_enabled(True)
         game.set_render_hud(True)
         game.set_render_crosshair(True)
         game.set_render_weapon(True)
@@ -100,6 +102,7 @@ class DoomMissionEnv(gym.Env):
         )
 
         self._last_rgb: np.ndarray | None = None
+        self._last_semantic_grid: np.ndarray | None = None
         self._visited: set[tuple[int, int]] = set()
         self._prev_kills = 0.0
         self._prev_dmg = 0.0
@@ -108,14 +111,75 @@ class DoomMissionEnv(gym.Env):
         self._prev_secrets = 0.0
         self._steps_since_progress = 0
 
+    _ENEMY_KEYWORDS = (
+        "zombie", "shotgun", "chaingun", "imp", "demon", "spectre",
+        "cacodemon", "baron", "knight", "revenant", "mancubus", "arachno",
+        "vile", "soul", "elemental", "cyber", "mastermind", "sergeant",
+        "trooper", "soldier", "flesh", "trilobite", "snake", "worm", "dead",
+    )
+    _PICKUP_KEYWORDS = (
+        "medikit", "stimpack", "health", "armor", "ammo", "clip", "shell",
+        "rocket", "cell", "key", "card", "skull", "shotgun", "chaingun",
+        "plasma", "bfg", "chainsaw", "backpack", "bonus", "potion", "helmet",
+        "flask", "shield", "pack",
+    )
+
+    def _build_semantic_grid(self, state: Any, cols: int = 12, rows: int = 9) -> np.ndarray:
+        """MarI/O-style Doom-Sight grid:
+          - 0.0..1.0 : corridor depth (0 = wall right ahead, 1 = deep open path)
+          - -1.0     : enemy / monster visible in cell
+          - +1.5     : pickup / medkit / ammo / key / weapon visible in cell
+        """
+        depth = getattr(state, "depth_buffer", None)
+        if depth is not None:
+            d_img = Image.fromarray(np.asarray(depth, dtype=np.uint8), mode="L").resize(
+                (cols, rows), resample=Image.BILINEAR
+            )
+            grid = np.asarray(d_img, dtype=np.float32) / 255.0
+        else:
+            grid = np.zeros((rows, cols), dtype=np.float32)
+
+        labels_buf = getattr(state, "labels_buffer", None)
+        labels = getattr(state, "labels", None)
+        if labels_buf is not None and labels:
+            h, w = labels_buf.shape[:2]
+            enemy_ids: set[int] = set()
+            pickup_ids: set[int] = set()
+            for lbl in labels:
+                name = str(lbl.object_name).lower()
+                if "player" in name or "doomguy" in name or "corpse" in name or "blood" in name or "puff" in name:
+                    continue
+                # Distinguish weapon/ammo pickups vs living monsters carefully
+                if any(k in name for k in self._PICKUP_KEYWORDS) and "guy" not in name and "zombie" not in name:
+                    pickup_ids.add(int(lbl.value))
+                elif any(k in name for k in self._ENEMY_KEYWORDS):
+                    enemy_ids.add(int(lbl.value))
+
+            if enemy_ids or pickup_ids:
+                cell_h = h / rows
+                cell_w = w / cols
+                for r in range(rows):
+                    y1, y2 = int(r * cell_h), max(int((r + 1) * cell_h), int(r * cell_h) + 1)
+                    for c in range(cols):
+                        x1, x2 = int(c * cell_w), max(int((c + 1) * cell_w), int(c * cell_w) + 1)
+                        patch = labels_buf[y1:y2, x1:x2]
+                        if enemy_ids and any(eid in patch for eid in enemy_ids):
+                            grid[r, c] = -1.0
+                        elif pickup_ids and any(pid in patch for pid in pickup_ids):
+                            grid[r, c] = 1.5
+        return grid
+
     def _read_obs(self) -> np.ndarray:
         state = self.game.get_state()
         if state is None or state.screen_buffer is None:
             if self._last_rgb is None:
                 self._last_rgb = np.zeros((240, 320, 3), dtype=np.uint8)
+            if self._last_semantic_grid is None:
+                self._last_semantic_grid = np.zeros((9, 12), dtype=np.float32)
             return np.zeros((1, self.obs_h, self.obs_w), dtype=np.uint8)
         rgb = state.screen_buffer  # (H, W, 3) with RGB24
         self._last_rgb = rgb
+        self._last_semantic_grid = self._build_semantic_grid(state, cols=12, rows=9)
         gray = Image.fromarray(rgb, mode="RGB").convert("L").resize(
             (self.obs_w, self.obs_h), resample=Image.BILINEAR
         )
@@ -234,8 +298,13 @@ class DoomAdapter(GameAdapter):
             **kwargs,
         )
 
-    def preprocess_obs_for_neat(self, obs: Any) -> list[float]:
-        # Downsample (1, H, W) frame to compact 12x9 grayscale grid for NEAT.
+    def preprocess_obs_for_neat(self, obs: Any, env: gym.Env | None = None) -> list[float]:
+        # Prefer MarI/O Doom-Sight semantic grid (depth + enemies + pickups) when available.
+        if env is not None:
+            grid = getattr(env.unwrapped, "_last_semantic_grid", None)
+            if grid is not None:
+                return np.asarray(grid, dtype=np.float32).ravel().tolist()
+        # Fallback: downsample (1, H, W) frame to compact 12x9 grayscale grid.
         frame = obs[0] if np.asarray(obs).ndim == 3 else obs
         img = Image.fromarray(np.asarray(frame, dtype=np.uint8), mode="L").resize(
             (12, 9), resample=Image.BILINEAR

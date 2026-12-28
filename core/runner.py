@@ -43,6 +43,8 @@ def run_eval(
     model_path: str | None = None,
     episodes: int = 5,
     render: bool = False,
+    watch: bool = False,
+    watch_fps: int = 30,
 ) -> float:
     cfg = load_game_config(game)
     if backend_override:
@@ -51,7 +53,13 @@ def run_eval(
 
     if cfg.backend in ("ppo", "dqn"):
         mean_reward, _ = eval_sb3(
-            cfg, adapter, model_path=model_path, episodes=episodes, render=render
+            cfg,
+            adapter,
+            model_path=model_path,
+            episodes=episodes,
+            render=render,
+            watch=watch,
+            watch_fps=watch_fps,
         )
         return mean_reward
     if cfg.backend == "neat":

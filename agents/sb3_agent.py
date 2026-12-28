@@ -103,6 +103,8 @@ def eval_sb3(
     model_path: str | None = None,
     episodes: int = 5,
     render: bool = False,
+    watch: bool = False,
+    watch_fps: int = 30,
 ) -> tuple[float, float]:
     algo = cfg.backend
     algo_cls = ALGORITHMS[algo]
@@ -114,9 +116,61 @@ def eval_sb3(
     if not path.is_file():
         raise FileNotFoundError(f"No trained {algo} model found for '{cfg.name}' in {run_dir}")
 
-    env = Monitor(adapter.make_env(cfg.env_kwargs, render_mode="human" if render else None))
+    rm = "rgb_array" if watch else ("human" if render else None)
+    env = Monitor(adapter.make_env(cfg.env_kwargs, render_mode=rm))
     model = algo_cls.load(path, env=env)
-    if render:
+    if watch:
+        from core.visualizer import AgentStreamViewer
+
+        labels = list(getattr(env.unwrapped, "action_labels", None) or cfg.neat.get("action_labels") or [])
+        viewer = AgentStreamViewer(
+            title=f"{cfg.name.upper()} — {algo.upper()} Live",
+            action_labels=labels,
+        )
+        rewards: list[float] = []
+        try:
+            for ep in range(episodes):
+                obs, _ = env.reset()
+                ep_rew = 0.0
+                step_idx = 0
+                done = False
+                while not done:
+                    action, _ = model.predict(obs, deterministic=True)
+                    obs, r, terminated, truncated, info = env.step(action)
+                    ep_rew += float(r)
+                    step_idx += 1
+                    active_vis: Any = (
+                        [i for i, v in enumerate(np.asarray(action).ravel()) if int(v) != 0]
+                        if np.asarray(action).ndim >= 1
+                        else int(action)
+                    )
+                    keep = viewer.render_frame(
+                        frame_rgb=env.render(),
+                        active_action=active_vis,
+                        stats={
+                            "title": f"{cfg.name.upper()} {algo.upper()}",
+                            "ep": ep + 1,
+                            "episodes": episodes,
+                            "step": step_idx,
+                            "ep_reward": ep_rew,
+                            "kills": info.get("kills", 0),
+                            "hp": info.get("hp", 100),
+                            "cells": info.get("cells", 0),
+                        },
+                        target_fps=watch_fps,
+                    )
+                    done = terminated or truncated
+                    if not keep:
+                        break
+                rewards.append(ep_rew)
+                print(f"[sb3:{algo}] episode {ep + 1}/{episodes}: reward={ep_rew:.2f}")
+                if viewer.closed:
+                    break
+        finally:
+            viewer.close()
+        mean_reward = float(np.mean(rewards)) if rewards else 0.0
+        std_reward = float(np.std(rewards)) if rewards else 0.0
+    elif render:
         import time
 
         frame_skip = int(cfg.env_kwargs.get("frame_skip", 1))
