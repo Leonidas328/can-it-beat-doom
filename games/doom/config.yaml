@@ -9,6 +9,7 @@ env_kwargs:
   map_name: E1M1
   skill: 3
   frame_skip: 4
+  frame_stack: 4
   obs_size: [84, 84]
   episode_timeout: 126000
   # MarI/O-style retry timer: reset if agent makes no new progress for N steps
@@ -16,7 +17,7 @@ env_kwargs:
   cell_size: 64.0
 
 training:
-  total_timesteps: 200000
+  total_timesteps: 500000
   n_envs: 12
   subproc: true
   save_freq: 25000

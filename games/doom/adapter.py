@@ -9,6 +9,7 @@ MarI/O-style stall/death auto-reset + exploration/combat reward shaping.
 from __future__ import annotations
 
 import os
+from collections import deque
 from typing import Any
 
 import gymnasium as gym
@@ -43,6 +44,7 @@ class DoomMissionEnv(gym.Env):
         skill: int = 3,
         frame_skip: int = 4,
         obs_size: tuple[int, int] = (84, 84),
+        frame_stack: int = 4,
         episode_timeout: int = 126000,
         stall_steps: int = 150,
         cell_size: float = 64.0,
@@ -58,6 +60,7 @@ class DoomMissionEnv(gym.Env):
         self.skill = int(skill)
         self.frame_skip = int(frame_skip)
         self.obs_h, self.obs_w = obs_size
+        self.frame_stack = max(1, int(frame_stack))
         self.stall_steps = int(stall_steps)
         self.cell_size = float(cell_size)
         self.enable_semantic = bool(enable_semantic)
@@ -109,9 +112,13 @@ class DoomMissionEnv(gym.Env):
 
         self.action_space = gym.spaces.MultiBinary(len(DEFAULT_CONTROLS))
         self.observation_space = gym.spaces.Box(
-            low=0, high=255, shape=(1, self.obs_h, self.obs_w), dtype=np.uint8
+            low=0,
+            high=255,
+            shape=(self.frame_stack, self.obs_h, self.obs_w),
+            dtype=np.uint8,
         )
 
+        self._frames: deque[np.ndarray] = deque(maxlen=self.frame_stack)
         self._last_rgb: np.ndarray | None = None
         self._last_semantic_grid: np.ndarray | None = None
         self._visited: set[tuple[int, int]] = set()
@@ -180,14 +187,24 @@ class DoomMissionEnv(gym.Env):
                             grid[r, c] = 1.5
         return grid
 
-    def _read_obs(self) -> np.ndarray:
+    def _stack_frame(self, gray_2d: np.ndarray, clear: bool = False) -> np.ndarray:
+        if clear or len(self._frames) == 0:
+            self._frames.clear()
+            for _ in range(self.frame_stack):
+                self._frames.append(gray_2d)
+        else:
+            self._frames.append(gray_2d)
+        return np.stack(self._frames, axis=0)
+
+    def _read_obs(self, clear_stack: bool = False) -> np.ndarray:
         state = self.game.get_state()
         if state is None or state.screen_buffer is None:
             if self._last_rgb is None:
                 self._last_rgb = np.zeros((240, 320, 3), dtype=np.uint8)
             if self._last_semantic_grid is None:
                 self._last_semantic_grid = np.zeros((9, 12), dtype=np.float32)
-            return np.zeros((1, self.obs_h, self.obs_w), dtype=np.uint8)
+            blank = np.zeros((self.obs_h, self.obs_w), dtype=np.uint8)
+            return self._stack_frame(blank, clear=clear_stack)
         buf = state.screen_buffer
         if self._is_gray or buf.ndim == 2:
             gray_arr = buf if buf.ndim == 2 else buf[:, :, 0]
@@ -195,7 +212,7 @@ class DoomMissionEnv(gym.Env):
             gray = Image.fromarray(gray_arr, mode="L").resize(
                 (self.obs_w, self.obs_h), resample=Image.BILINEAR
             )
-            return np.asarray(gray, dtype=np.uint8)[np.newaxis, :, :]
+            return self._stack_frame(np.asarray(gray, dtype=np.uint8), clear=clear_stack)
         rgb = buf  # (H, W, 3) with RGB24
         self._last_rgb = rgb
         if self.enable_semantic:
@@ -203,7 +220,7 @@ class DoomMissionEnv(gym.Env):
         gray = Image.fromarray(rgb, mode="RGB").convert("L").resize(
             (self.obs_w, self.obs_h), resample=Image.BILINEAR
         )
-        return np.asarray(gray, dtype=np.uint8)[np.newaxis, :, :]
+        return self._stack_frame(np.asarray(gray, dtype=np.uint8), clear=clear_stack)
 
     def _read_vars(self) -> tuple[float, float, float, float, float, float, float, float]:
         gv = self._vzd.GameVariable
@@ -233,7 +250,7 @@ class DoomMissionEnv(gym.Env):
         self._prev_items = items
         self._prev_secrets = secrets
         self._steps_since_progress = 0
-        return self._read_obs(), {"map": self.map_name}
+        return self._read_obs(clear_stack=True), {"map": self.map_name}
 
     def step(
         self, action: Any
@@ -258,12 +275,15 @@ class DoomMissionEnv(gym.Env):
                 reward += 0.6  # exploration reward (like MarI/O moving right)
                 made_progress = True
 
+            dealt_dmg = dmg > self._prev_dmg
             if kills > self._prev_kills:
-                reward += 10.0 * (kills - self._prev_kills)
+                reward += 25.0 * (kills - self._prev_kills)
                 made_progress = True
-            if dmg > self._prev_dmg:
-                reward += 0.25 * (dmg - self._prev_dmg)
+            if dealt_dmg:
+                reward += 0.5 * (dmg - self._prev_dmg)
                 made_progress = True
+            elif btn_vec[6]:  # FIRE pressed with zero damage -> slight discipline penalty
+                reward -= 0.02
             if items > self._prev_items:
                 reward += 2.0 * (items - self._prev_items)
                 made_progress = True
