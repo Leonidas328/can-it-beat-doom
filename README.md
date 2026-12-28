@@ -1,19 +1,24 @@
-# game-ai-lab
+# can-it-beat-doom
 
-Generic, plugin-based RL & NEAT framework where each game is an isolated adapter + YAML config.
+> Forget *"Can it run Doom?"* — **can it BEAT Doom?**
+>
+> A pluggable RL & NEAT framework that watches, dies, retries, and evolves neural networks to conquer Doom live — with a MarI/O-style continuous dashboard.
 
-Currently configured with **Doom** via ViZDoom (`games/doom`).
-
-## Quickstart
+## Watch It Evolve Live
 ```powershell
 uv venv --python 3.11
-uv pip install gymnasium numpy pyyaml stable-baselines3 neat-python tensorboard vizdoom
+uv pip install gymnasium numpy pillow pyyaml stable-baselines3 neat-python tensorboard vizdoom
 
-.venv\Scripts\python.exe cli.py list
-.venv\Scripts\python.exe cli.py train --game doom --backend ppo --timesteps 50000
-.venv\Scripts\python.exe cli.py eval  --game doom --backend ppo --episodes 5 --render
-.venv\Scripts\python.exe cli.py train --game doom --backend neat --generations 20
-.venv\Scripts\python.exe cli.py eval  --game doom --backend neat --episodes 5 --render
+.\.venv\Scripts\python.exe cli.py train --game doom --backend neat --generations 30 --watch
+```
+
+## Headless Training & Eval
+```powershell
+.\.venv\Scripts\python.exe cli.py list
+.\.venv\Scripts\python.exe cli.py train --game doom --backend ppo --timesteps 100000
+.\.venv\Scripts\python.exe cli.py eval  --game doom --backend ppo --episodes 5 --render
+.\.venv\Scripts\python.exe cli.py train --game doom --backend neat --generations 30
+.\.venv\Scripts\python.exe cli.py eval  --game doom --backend neat --episodes 5 --render
 ```
 
 ## Add Another Game

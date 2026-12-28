@@ -1,7 +1,7 @@
 [project]
-name = "game-ai-lab"
+name = "can-it-beat-doom"
 version = "0.1.0"
-description = "Generic, plugin-based RL & NEAT framework for training game-playing AI agents."
+description = "Forget 'Can it run Doom?' — can it BEAT Doom? Pluggable RL & NEAT framework with a MarI/O-style live evolution stream."
 requires-python = ">=3.11,<3.13"
 dependencies = [
     "gymnasium>=1.0.0",
