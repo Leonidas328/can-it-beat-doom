@@ -59,6 +59,7 @@ def cmd_train(args: argparse.Namespace) -> None:
         resume_checkpoint=args.resume_checkpoint,
         watch=args.watch,
         watch_fps=args.watch_fps,
+        lr_override=args.lr,
     )
 
 
@@ -120,6 +121,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_train.add_argument("--timesteps", type=int, help="Total timesteps (PPO/DQN)")
     p_train.add_argument("--generations", type=int, help="Number of generations (NEAT)")
     p_train.add_argument("--resume", action="store_true", help="Resume latest SB3 checkpoint")
+    p_train.add_argument("--lr", type=float, help="Override learning rate for SB3 training")
     p_train.add_argument("--resume-checkpoint", help="Path to NEAT checkpoint file")
     p_train.add_argument(
         "--watch",

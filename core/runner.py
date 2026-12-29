@@ -44,6 +44,7 @@ def run_train(
     resume_checkpoint: str | None = None,
     watch: bool = False,
     watch_fps: int = 30,
+    lr_override: float | None = None,
 ) -> Path:
     cfg = load_game_config(game)
     if backend_override:
@@ -51,7 +52,13 @@ def run_train(
     adapter = load_adapter(cfg)
 
     if cfg.backend in ("ppo", "dqn"):
-        return train_sb3(cfg, adapter, total_timesteps=timesteps, resume=resume)
+        return train_sb3(
+            cfg,
+            adapter,
+            total_timesteps=timesteps,
+            resume=resume,
+            lr_override=lr_override,
+        )
     if cfg.backend == "neat":
         return train_neat(
             cfg,

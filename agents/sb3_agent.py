@@ -33,6 +33,7 @@ def train_sb3(
     adapter: GameAdapter,
     total_timesteps: int | None = None,
     resume: bool = False,
+    lr_override: float | None = None,
 ) -> Path:
     algo = cfg.backend
     if algo not in ALGORITHMS:
@@ -40,6 +41,8 @@ def train_sb3(
     algo_cls = ALGORITHMS[algo]
 
     algo_cfg: dict[str, Any] = dict(getattr(cfg, algo))
+    if lr_override is not None:
+        algo_cfg["learning_rate"] = float(lr_override)
     policy = algo_cfg.pop("policy", "MlpPolicy")
     n_envs = int(cfg.training.get("n_envs", 4 if algo == "ppo" else 1))
     steps = int(total_timesteps or cfg.training.get("total_timesteps", 50_000))
@@ -249,6 +252,8 @@ def train_sb3_forever(
                 algo,
                 "--timesteps",
                 str(chunk_steps),
+                "--lr",
+                f"{cur_lr:.8g}",
             ]
             if resume:
                 cmd.append("--resume")
