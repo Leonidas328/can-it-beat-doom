@@ -74,7 +74,7 @@ def promote_level(
     mean_reward: float,
     avg_kills: float = 0.0,
     avg_cells: float = 0.0,
-    min_gain_pct: float = 0.12,
+    min_gain_pct: float = 0.05,
     force: bool = False,
 ) -> dict[str, Any] | None:
     """Promote `source_model` into a new Player Level if it meaningfully beats the top tier."""

@@ -13,7 +13,7 @@ env_kwargs:
   obs_size: [84, 84]
   episode_timeout: 126000
   # MarI/O-style retry timer: reset if agent makes no new progress for N steps
-  stall_steps: 60
+  stall_steps: 100
   cell_size: 64.0
 
 training:
@@ -26,7 +26,7 @@ training:
 
 ppo:
   policy: CnnPolicy
-  learning_rate: 0.00005
+  learning_rate: 0.000036
   n_steps: 512
   batch_size: 256
   n_epochs: 4

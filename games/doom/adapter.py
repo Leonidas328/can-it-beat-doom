@@ -278,15 +278,15 @@ class DoomMissionEnv(gym.Env):
             cell = (int(x // self.cell_size), int(y // self.cell_size))
             if cell not in self._visited:
                 self._visited.add(cell)
-                reward += 0.6  # exploration reward (like MarI/O moving right)
+                reward += 0.4  # exploration reward (rebalanced to favor combat/clearing)
                 made_progress = True
 
             dealt_dmg = dmg > self._prev_dmg
             if kills > self._prev_kills:
-                reward += 25.0 * (kills - self._prev_kills)
+                reward += 35.0 * (kills - self._prev_kills)
                 made_progress = True
             if dealt_dmg:
-                reward += 0.5 * (dmg - self._prev_dmg)
+                reward += 0.8 * (dmg - self._prev_dmg)
                 made_progress = True
             elif btn_vec[6]:  # FIRE pressed with zero damage -> slight discipline penalty
                 reward -= 0.02
