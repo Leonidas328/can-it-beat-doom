@@ -1,0 +1,38 @@
+name: doom_v2
+backend: recurrent_ppo # RecurrentPPO (LSTM) + MultiInputLstmPolicy
+
+env_kwargs:
+  wad: freedoom1.wad
+  map_name: E1M1
+  skill: 3
+  frame_skip: 4
+  frame_stack: 2 # LSTM provides long-term memory; 2 frames give instant local motion
+  obs_size: [84, 84]
+  episode_timeout: 126000
+  stall_steps: 100
+  cell_size: 64.0
+
+training:
+  total_timesteps: 500000
+  n_envs: 8
+  subproc: true
+  save_freq: 50000
+  eval_freq: 0
+  device: auto
+
+ppo:
+  policy: MultiInputLstmPolicy
+  learning_rate: 0.0001
+  n_steps: 256
+  batch_size: 256
+  n_epochs: 4
+  target_kl: 0.03
+  ent_coef: 0.01
+  clip_range: 0.2
+  gamma: 0.99
+  gae_lambda: 0.95
+
+dqn:
+  policy: MultiInputPolicy
+  learning_rate: 0.0001
+  buffer_size: 20000

@@ -24,6 +24,24 @@ ALGORITHMS = {
 }
 
 
+def _get_algo_cls(algo: str) -> Any:
+    if algo in ALGORITHMS:
+        return ALGORITHMS[algo]
+    if algo == "recurrent_ppo":
+        from sb3_contrib import RecurrentPPO
+
+        return RecurrentPPO
+    raise ValueError(f"Unsupported SB3 backend '{algo}'. Choose from: ppo, dqn, recurrent_ppo")
+
+
+def _is_recurrent(algo: str) -> bool:
+    return algo == "recurrent_ppo"
+
+
+def _algo_cfg_dict(cfg: GameConfig, algo: str) -> dict[str, Any]:
+    return dict(cfg.ppo if algo == "recurrent_ppo" else getattr(cfg, algo))
+
+
 def _model_path(run_dir: Path, algo: str) -> Path:
     return run_dir / f"{algo}_latest.zip"
 
@@ -36,15 +54,13 @@ def train_sb3(
     lr_override: float | None = None,
 ) -> Path:
     algo = cfg.backend
-    if algo not in ALGORITHMS:
-        raise ValueError(f"Unsupported SB3 backend '{algo}'. Choose from {list(ALGORITHMS)}")
-    algo_cls = ALGORITHMS[algo]
+    algo_cls = _get_algo_cls(algo)
 
-    algo_cfg: dict[str, Any] = dict(getattr(cfg, algo))
+    algo_cfg: dict[str, Any] = _algo_cfg_dict(cfg, algo)
     if lr_override is not None:
         algo_cfg["learning_rate"] = float(lr_override)
     policy = algo_cfg.pop("policy", "MlpPolicy")
-    n_envs = int(cfg.training.get("n_envs", 4 if algo == "ppo" else 1))
+    n_envs = int(cfg.training.get("n_envs", 4 if algo in ("ppo", "recurrent_ppo") else 1))
     steps = int(total_timesteps or cfg.training.get("total_timesteps", 50_000))
     save_freq = int(cfg.training.get("save_freq", 10_000))
     eval_freq = int(cfg.training.get("eval_freq", 10_000))
@@ -122,7 +138,7 @@ def train_sb3(
 
 
 def _inspect_ppo_step(
-    model: Any, obs: np.ndarray
+    model: Any, obs: Any, lstm_states: Any = None, episode_starts: Any = None
 ) -> tuple[np.ndarray | None, list[float] | None]:
     """Extract live CNN feature maps and action probabilities for visualization."""
     try:
@@ -130,27 +146,30 @@ def _inspect_ppo_step(
 
         with torch.no_grad():
             obs_t, _ = model.policy.obs_to_tensor(obs)
-            # Run conv stack inside NatureCNN if available
             fe = model.policy.features_extractor
             feat_maps = None
-            if hasattr(fe, "cnn"):
-                x = obs_t.float() / 255.0 if obs_t.dtype == torch.uint8 else obs_t.float()
-                for layer in fe.cnn:
+            cnn_mod = getattr(fe, "cnn", None)
+            img_in = obs_t["image"] if isinstance(obs_t, dict) and "image" in obs_t else obs_t
+            if cnn_mod is None and hasattr(fe, "extractors") and "image" in fe.extractors:
+                cnn_mod = getattr(fe.extractors["image"], "cnn", None)
+            if cnn_mod is not None and img_in.ndim == 4:
+                x = img_in.float() / 255.0 if img_in.dtype == torch.uint8 else img_in.float()
+                for layer in cnn_mod:
                     x = layer(x)
                     if isinstance(layer, torch.nn.ReLU) and x.ndim == 4:
                         feat_maps = x[0].detach().cpu().numpy()
                 if feat_maps is not None:
-                    # Pick top-12 most active channels for a clean visual grid
                     order = np.argsort(feat_maps.mean(axis=(1, 2)))[::-1][:12]
                     feat_maps = feat_maps[order]
 
-            dist = model.policy.get_distribution(obs_t)
-            inner = getattr(dist, "distribution", None)
             probs = None
-            if inner is not None and hasattr(inner, "probs"):
-                probs = inner.probs[0].detach().cpu().numpy().ravel().tolist()
-            elif inner is not None and isinstance(inner, list):
-                probs = [float(d.probs[0, 1].item()) for d in inner]
+            if hasattr(model.policy, "get_distribution") and lstm_states is None:
+                dist = model.policy.get_distribution(obs_t)
+                inner = getattr(dist, "distribution", None)
+                if inner is not None and hasattr(inner, "probs"):
+                    probs = inner.probs[0].detach().cpu().numpy().ravel().tolist()
+                elif inner is not None and isinstance(inner, list):
+                    probs = [float(d.probs[0, 1].item()) for d in inner]
         return feat_maps, probs
     except Exception:
         return None, None
@@ -161,6 +180,7 @@ def _benchmark_model(
     env: Any,
     episodes: int = 6,
     deterministic: bool = False,
+    recurrent: bool = False,
 ) -> tuple[float, float, float]:
     rews: list[float] = []
     kills: list[float] = []
@@ -169,9 +189,17 @@ def _benchmark_model(
         obs, _ = env.reset()
         done = False
         r_sum, k, c = 0.0, 0.0, 0.0
+        lstm_states = None
+        ep_start = np.ones((1,), dtype=bool)
         while not done:
-            action, _ = model.predict(obs, deterministic=deterministic)
+            if recurrent:
+                action, lstm_states = model.predict(
+                    obs, state=lstm_states, episode_start=ep_start, deterministic=deterministic
+                )
+            else:
+                action, _ = model.predict(obs, deterministic=deterministic)
             obs, r, term, trunc, info = env.step(action)
+            ep_start = np.array([term or trunc], dtype=bool)
             r_sum += float(r)
             k = max(k, float(info.get("kills", 0.0)))
             c = max(c, float(info.get("cells", 0.0)))
@@ -196,8 +224,8 @@ def train_sb3_forever(
     from datetime import datetime
 
     algo = cfg.backend
-    if algo not in ALGORITHMS:
-        raise ValueError(f"Unsupported SB3 backend '{algo}'. Choose from {list(ALGORITHMS)}")
+    algo_cls = _get_algo_cls(algo)
+    recurrent = _is_recurrent(algo)
 
     run_dir = cfg.run_dir / algo
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -219,7 +247,7 @@ def train_sb3_forever(
         with log_path.open("a", encoding="utf-8") as f:
             f.write(line + "\n")
 
-    base_lr = float(getattr(cfg, algo).get("learning_rate", 1e-4))
+    base_lr = float(_algo_cfg_dict(cfg, algo).get("learning_rate", 1e-4))
     cur_lr = base_lr
     _log(
         f"OVERNIGHT START game={cfg.name} algo={algo} chunk={chunk_steps} "
@@ -233,7 +261,6 @@ def train_sb3_forever(
                 break
 
             chunk_idx += 1
-            getattr(cfg, algo)["learning_rate"] = cur_lr
             resume = latest_path.is_file()
             _log(f"--- Chunk {chunk_idx} start (steps+={chunk_steps}, lr={cur_lr:.2e}, resume={resume}) ---")
             # Run each chunk in a fresh Python subprocess so every chunk gets a clean
@@ -268,12 +295,12 @@ def train_sb3_forever(
                 time.sleep(15)
                 continue
 
-            # Evaluate latest checkpoint honestly (stochastic matches live MultiBinary play)
+            # Evaluate latest checkpoint honestly (stochastic matches live play)
             eval_env = adapter.make_env(cfg.env_kwargs, render_mode=None)
-            model = ALGORITHMS[algo].load(latest_path)
+            model = algo_cls.load(latest_path)
             total_steps = int(getattr(model, "num_timesteps", chunk_idx * chunk_steps))
             mean_rew, avg_kills, avg_cells = _benchmark_model(
-                model, eval_env, episodes=eval_episodes, deterministic=False
+                model, eval_env, episodes=eval_episodes, deterministic=False, recurrent=recurrent
             )
             eval_env.close()
 
@@ -324,7 +351,8 @@ def eval_sb3(
     level: int | None = None,
 ) -> tuple[float, float]:
     algo = cfg.backend
-    algo_cls = ALGORITHMS[algo]
+    algo_cls = _get_algo_cls(algo)
+    recurrent = _is_recurrent(algo)
     run_dir = cfg.run_dir / algo
     levels = load_levels(run_dir)
 
@@ -416,29 +444,53 @@ def eval_sb3(
                 step_idx = 0
                 tic_idx = 0
                 done = False
-                action, _ = model.predict(obs, deterministic=False)
-                feat_maps, action_probs = _inspect_ppo_step(model, obs)
                 last_info: dict[str, Any] = {}
                 last_rgb = env.render()
                 next_tic_at = time.perf_counter()
+                lstm_states = None
+                ep_start = np.ones((1,), dtype=bool)
+                if recurrent:
+                    action, lstm_states = model.predict(
+                        obs, state=lstm_states, episode_start=ep_start, deterministic=False
+                    )
+                    ep_start = np.zeros((1,), dtype=bool)
+                else:
+                    action, _ = model.predict(obs, deterministic=False)
+                feat_maps, action_probs = _inspect_ppo_step(model, obs, lstm_states, ep_start)
 
                 while not done:
                     now = time.perf_counter()
                     if now >= next_tic_at:
                         # Query policy at exact trained decision cadence (every train_skip tics).
                         if tic_idx % train_skip == 0:
-                            action, _ = model.predict(obs, deterministic=False)
-                            feat_maps, action_probs = _inspect_ppo_step(model, obs)
-                            # Resolve opposing axes using stronger policy probability
-                            if np.asarray(action).ndim >= 1 and action_probs and len(action_probs) >= 6:
+                            if recurrent:
+                                action, lstm_states = model.predict(
+                                    obs,
+                                    state=lstm_states,
+                                    episode_start=ep_start,
+                                    deterministic=False,
+                                )
+                                ep_start = np.zeros((1,), dtype=bool)
+                            else:
+                                action, _ = model.predict(obs, deterministic=False)
+                            feat_maps, action_probs = _inspect_ppo_step(
+                                model, obs, lstm_states, ep_start
+                            )
+                            # Resolve opposing axes using stronger policy probability (MultiBinary only)
+                            if (
+                                not isinstance(env.action_space, gym.spaces.Discrete)
+                                if "gym" in globals()
+                                else np.asarray(action).ndim >= 1
+                            ) and action_probs and len(action_probs) >= 6:
                                 act_list = [int(v) for v in np.asarray(action).ravel()]
-                                for a_i, b_i in ((0, 1), (2, 3), (4, 5)):
-                                    if act_list[a_i] and act_list[b_i]:
-                                        if action_probs[a_i] >= action_probs[b_i]:
-                                            act_list[b_i] = 0
-                                        else:
-                                            act_list[a_i] = 0
-                                action = np.asarray(act_list, dtype=np.int8)
+                                if len(act_list) >= 6:
+                                    for a_i, b_i in ((0, 1), (2, 3), (4, 5)):
+                                        if act_list[a_i] and act_list[b_i]:
+                                            if action_probs[a_i] >= action_probs[b_i]:
+                                                act_list[b_i] = 0
+                                            else:
+                                                act_list[a_i] = 0
+                                    action = np.asarray(act_list, dtype=np.int8)
                             step_idx += 1
                         next_obs, r, terminated, truncated, info = env.step(action)
                         ep_rew += float(r)
@@ -449,16 +501,18 @@ def eval_sb3(
                         next_tic_at = max(next_tic_at + tic_period, now - tic_period)
                         done = terminated or truncated
 
+                    act_arr = np.asarray(action)
                     active_vis: Any = (
-                        [i for i, v in enumerate(np.asarray(action).ravel()) if int(v) != 0]
-                        if np.asarray(action).ndim >= 1
-                        else int(action)
+                        [i for i, v in enumerate(act_arr.ravel()) if int(v) != 0]
+                        if act_arr.ndim >= 1 and act_arr.size > 1
+                        else int(act_arr.item())
                     )
                     lvl_label = (
                         levels[active_lvl_idx]["label"]
                         if (levels and 0 <= active_lvl_idx < len(levels))
                         else ""
                     )
+                    cnn_vis = obs["image"] if isinstance(obs, dict) and "image" in obs else obs
                     sig = viewer.render_frame(
                         frame_rgb=last_rgb,
                         active_action=active_vis,
@@ -475,7 +529,7 @@ def eval_sb3(
                             "cells": last_info.get("cells", 0),
                         },
                         target_fps=display_hz,
-                        cnn_obs=obs,
+                        cnn_obs=cnn_vis,
                         feat_maps=feat_maps,
                         action_probs=action_probs,
                     )

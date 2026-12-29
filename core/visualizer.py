@@ -403,11 +403,15 @@ class AgentStreamViewer:
         """
         pygame = self.pygame
 
+        labels = self.action_labels
+        n_out = len(action_probs) if action_probs else len(labels)
+        card_h = max(178, 32 + n_out * 18)
+
         # 1. Clean semi-transparent backing ONLY behind the top-left sensor + net
-        card = pygame.Surface((468, 178), pygame.SRCALPHA)
+        card = pygame.Surface((468, card_h), pygame.SRCALPHA)
         card.fill((8, 10, 14, 155))
         self.screen.blit(card, (16, 48))
-        pygame.draw.rect(self.screen, (70, 80, 98), (16, 48, 468, 178), 1)
+        pygame.draw.rect(self.screen, (70, 80, 98), (16, 48, 468, card_h), 1)
 
         # Input vision grid (12x9, high-contrast retro sensor squares)
         grid_cols, grid_rows = 12, 9
@@ -455,12 +459,11 @@ class AgentStreamViewer:
                 hid_vals.append(hv)
 
         # Output action nodes inside right edge of the top-left card
-        labels = self.action_labels
-        n_out = len(action_probs) if action_probs else len(labels)
         ox = 388
         out_pts: list[tuple[int, int]] = []
+        span_out = card_h - 32
         for i in range(n_out):
-            oy = 62 + int(i * (146 / max(1, n_out - 1)))
+            oy = 62 + int(i * (span_out / max(1, n_out - 1)))
             out_pts.append((ox, oy))
 
         # Sparse, razor-sharp MarI/O connections (strongest signals only -> zero spaghetti)

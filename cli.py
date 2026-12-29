@@ -117,7 +117,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_train = sub.add_parser("train", help="Train an agent for a game")
     p_train.add_argument("--game", required=True, help="Game name under games/")
-    p_train.add_argument("--backend", choices=["ppo", "dqn", "neat"], help="Override config backend")
+    p_train.add_argument("--backend", choices=["ppo", "dqn", "recurrent_ppo", "neat"], help="Override config backend")
     p_train.add_argument("--timesteps", type=int, help="Total timesteps (PPO/DQN)")
     p_train.add_argument("--generations", type=int, help="Number of generations (NEAT)")
     p_train.add_argument("--resume", action="store_true", help="Resume latest SB3 checkpoint")
@@ -138,7 +138,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_eval = sub.add_parser("eval", help="Evaluate a trained agent")
     p_eval.add_argument("--game", required=True, help="Game name under games/")
-    p_eval.add_argument("--backend", choices=["ppo", "dqn", "neat"], help="Override config backend")
+    p_eval.add_argument("--backend", choices=["ppo", "dqn", "recurrent_ppo", "neat"], help="Override config backend")
     p_eval.add_argument("--model", help="Explicit model/genome path")
     p_eval.add_argument("--episodes", type=int, default=5)
     p_eval.add_argument("--render", action="store_true")
@@ -149,7 +149,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_tf = sub.add_parser("train-forever", help="Continuous overnight training with auto Player Level promotion")
     p_tf.add_argument("--game", required=True)
-    p_tf.add_argument("--backend", choices=["ppo", "dqn"])
+    p_tf.add_argument("--backend", choices=["ppo", "dqn", "recurrent_ppo"])
     p_tf.add_argument("--chunk-steps", type=int, default=250_000)
     p_tf.add_argument("--eval-episodes", type=int, default=6)
     p_tf.add_argument("--min-lr", type=float, default=2e-5)
@@ -159,7 +159,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_lvls = sub.add_parser("levels", help="List promoted Player Levels for a game")
     p_lvls.add_argument("--game", required=True)
-    p_lvls.add_argument("--backend", choices=["ppo", "dqn"])
+    p_lvls.add_argument("--backend", choices=["ppo", "dqn", "recurrent_ppo"])
     p_lvls.set_defaults(func=cmd_levels)
 
     return parser

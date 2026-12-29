@@ -21,7 +21,7 @@ def run_train_forever(
     if backend_override:
         cfg.backend = backend_override.lower()
     adapter = load_adapter(cfg)
-    if cfg.backend in ("ppo", "dqn"):
+    if cfg.backend in ("ppo", "dqn", "recurrent_ppo"):
         train_sb3_forever(
             cfg,
             adapter,
@@ -51,7 +51,7 @@ def run_train(
         cfg.backend = backend_override.lower()
     adapter = load_adapter(cfg)
 
-    if cfg.backend in ("ppo", "dqn"):
+    if cfg.backend in ("ppo", "dqn", "recurrent_ppo"):
         return train_sb3(
             cfg,
             adapter,
@@ -86,7 +86,7 @@ def run_eval(
         cfg.backend = backend_override.lower()
     adapter = load_adapter(cfg)
 
-    if cfg.backend in ("ppo", "dqn"):
+    if cfg.backend in ("ppo", "dqn", "recurrent_ppo"):
         mean_reward, _ = eval_sb3(
             cfg,
             adapter,
